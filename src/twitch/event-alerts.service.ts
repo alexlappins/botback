@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { AttachmentBuilder, Client, EmbedBuilder, TextChannel } from 'discord.js';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
+import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
 import {
   AlertEventType,
@@ -87,6 +88,7 @@ export class EventAlertsService implements OnModuleInit {
     private readonly helix: TwitchHelixService,
     private readonly premium: PremiumService,
     private readonly config: ConfigService,
+    private readonly personalization: BotPersonalizationService,
     @Inject(Client) private readonly discord: Client,
   ) {}
 
@@ -376,11 +378,13 @@ export class EventAlertsService implements OnModuleInit {
     const text = this.renderTemplate(setting?.template?.trim() || DEFAULT_TEMPLATES[type], vars);
     const suffix = suppressed > 0 ? `\n(+${suppressed} more events aggregated)` : '';
 
+    // Personalization audit (партия 2 §2.1): every alert flavour goes через
+    // the single send point so custom name/avatar apply.
     const send = async () => {
       if (format === 'card' && setting?.cardConfig) {
         const buffer = await this.renderCard(setting.cardConfig, text).catch(() => null);
         if (buffer) {
-          await (channel as TextChannel).send({
+          await this.personalization.sendBotMessage(guild!, channel as TextChannel, {
             files: [new AttachmentBuilder(buffer, { name: 'alert.png' })],
             content: suffix || undefined,
           });
@@ -390,10 +394,10 @@ export class EventAlertsService implements OnModuleInit {
       }
       if (format === 'embed' || format === 'card') {
         const embed = new EmbedBuilder().setColor(0x9146ff).setDescription(text + suffix).setTimestamp(new Date());
-        await (channel as TextChannel).send({ embeds: [embed] });
+        await this.personalization.sendBotMessage(guild!, channel as TextChannel, { embeds: [embed] });
         return;
       }
-      await (channel as TextChannel).send({ content: text + suffix });
+      await this.personalization.sendBotMessage(guild!, channel as TextChannel, { content: text + suffix });
     };
 
     // §3.4: render/post through a queue — never block the webhook handler.

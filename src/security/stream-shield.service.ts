@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ChannelType, Client, EmbedBuilder, TextChannel } from 'discord.js';
 
+import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { SecurityBridge } from '../common/security-bridge.service';
 import { SecurityService } from './security.service';
 
@@ -26,6 +27,7 @@ export class StreamShieldService implements OnModuleInit {
   constructor(
     private readonly security: SecurityService,
     private readonly bridge: SecurityBridge,
+    private readonly personalization: BotPersonalizationService,
     @Inject(Client) private readonly client: Client,
   ) {}
 
@@ -150,7 +152,9 @@ export class StreamShieldService implements OnModuleInit {
       )
       .setTimestamp(new Date());
     if (custom?.imageUrl) embed.setImage(custom.imageUrl);
-    await (channel as TextChannel).send({ embeds: [embed] });
+    // Personalization audit (партия 2 §2.1): Stream Shield announcements are
+    // regular channel posts — they go through the single send point.
+    await this.personalization.sendBotMessage(guild!, channel as TextChannel, { embeds: [embed] });
   }
 
   isActive(guildId: string): boolean {

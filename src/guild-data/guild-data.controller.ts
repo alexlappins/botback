@@ -26,6 +26,13 @@ import { GuildStorageService } from '../common/storage/guild-storage.service';
 import { GuildsService } from '../dashboard/guilds.service';
 
 import { GuildMessage } from './entities/guild-message.entity';
+import {
+  buttonsToRow,
+  equalizeLabels,
+  extractLinkButtons,
+  mergeButtonRows,
+  validateTemplateButtons,
+} from './template-buttons';
 import { GuildReactionRole } from './entities/guild-reaction-role.entity';
 
 /**
@@ -65,10 +72,12 @@ export class GuildDataController {
   @Get('messages')
   async listMessages(@Param('guildId') guildId: string, @Req() req: Request) {
     await this.ensureGuildAccess(guildId, req);
-    return this.messageRepo.find({
+    const rows = await this.messageRepo.find({
       where: { guildId },
       order: { channelName: 'ASC', createdAt: 'ASC' },
     });
+    // The editor works with a flat button list; storage keeps action rows.
+    return rows.map((r) => ({ ...r, buttons: extractLinkButtons(r.componentsJson) }));
   }
 
   /**
@@ -84,6 +93,8 @@ export class GuildDataController {
       content?: string | null;
       embedJson?: Record<string, unknown> | string | null;
       componentsJson?: unknown[] | string | null;
+      buttons?: unknown;
+      buttonEqualizeWidth?: boolean;
     },
     @Req() req: Request,
   ) {
@@ -93,7 +104,7 @@ export class GuildDataController {
 
     const content = body.content?.trim() || null;
     const embedJson = parseJsonbObject(body.embedJson ?? null);
-    const componentsJson = parseJsonbArray(body.componentsJson ?? null);
+    let componentsJson = parseJsonbArray(body.componentsJson ?? null);
 
     if (!content && !embedJson && !(componentsJson && componentsJson.length)) {
       throw new BadRequestException('Provide at least content, embed, or components');
@@ -108,13 +119,25 @@ export class GuildDataController {
       throw new BadRequestException('Selected channel is not a text channel');
     }
 
+    if (body.buttons !== undefined) {
+      const buttons = validateTemplateButtons(body.buttons, guild);
+      componentsJson = mergeButtonRows(componentsJson, buttons);
+    }
+
+    // PERSONALIZATION EXCEPTION (партия 2 §2.3, documented): template
+    // messages are edited later via message.edit() when the admin changes
+    // them in the dashboard. Webhook-authored (personalized) messages cannot
+    // be edited by the bot once the service webhook rotates, which would
+    // silently break template editing — so these stay bot-authored.
     const safeEmbed = sanitizeEmbedForDiscord(embedJson);
     let sent;
     try {
       sent = await (channel as TextChannel).send({
         content: content ?? undefined,
         embeds: (safeEmbed ? [safeEmbed] : []) as never,
-        components: toDiscordComponents(componentsJson) as never,
+        components: toDiscordComponents(
+          applyEqualize(componentsJson, Boolean(body.buttonEqualizeWidth)),
+        ) as never,
       });
     } catch (e) {
       throw new BadRequestException(
@@ -130,9 +153,10 @@ export class GuildDataController {
       content,
       embedJson,
       componentsJson,
+      buttonEqualizeWidth: Boolean(body.buttonEqualizeWidth),
     });
     await this.messageRepo.save(row);
-    return row;
+    return { ...row, buttons: extractLinkButtons(row.componentsJson) };
   }
 
   @Patch('messages/:msgId')
@@ -144,6 +168,8 @@ export class GuildDataController {
       content?: string | null;
       embedJson?: Record<string, unknown> | string | null;
       componentsJson?: unknown[] | string | null;
+      buttons?: unknown;
+      buttonEqualizeWidth?: boolean;
     },
     @Req() req: Request,
   ) {
@@ -155,6 +181,17 @@ export class GuildDataController {
     if (body.embedJson !== undefined) msg.embedJson = parseJsonbObject(body.embedJson);
     if (body.componentsJson !== undefined) {
       msg.componentsJson = parseJsonbArray(body.componentsJson);
+    }
+    if (body.buttonEqualizeWidth !== undefined) msg.buttonEqualizeWidth = Boolean(body.buttonEqualizeWidth);
+    if (body.buttons !== undefined) {
+      const guildForEmoji =
+        this.client.guilds.cache.get(guildId) ??
+        (await this.client.guilds.fetch(guildId).catch(() => null));
+      // Link buttons are replaced; self-role (custom_id) rows are preserved.
+      msg.componentsJson = mergeButtonRows(
+        msg.componentsJson,
+        validateTemplateButtons(body.buttons, guildForEmoji),
+      );
     }
     await this.messageRepo.save(msg);
 
@@ -173,7 +210,9 @@ export class GuildDataController {
             const content = msg.content?.trim() || undefined;
             const safeEmbed = sanitizeEmbedForDiscord(msg.embedJson);
             const embeds = safeEmbed ? [safeEmbed] : [];
-            const components = toDiscordComponents(msg.componentsJson);
+            const components = toDiscordComponents(
+              applyEqualize(msg.componentsJson, msg.buttonEqualizeWidth),
+            );
             await discordMsg.edit({
               content: content ?? '',
               embeds: embeds as never,
@@ -188,7 +227,7 @@ export class GuildDataController {
         `Saved in DB but failed to update Discord message: ${(e as Error).message}`,
       );
     }
-    return msg;
+    return { ...msg, buttons: extractLinkButtons(msg.componentsJson) };
   }
 
   /**
@@ -224,7 +263,9 @@ export class GuildDataController {
       sent = await (channel as TextChannel).send({
         content: msg.content?.trim() || undefined,
         embeds: (safeEmbed ? [safeEmbed] : []) as never,
-        components: toDiscordComponents(msg.componentsJson) as never,
+        components: toDiscordComponents(
+          applyEqualize(msg.componentsJson, msg.buttonEqualizeWidth),
+        ) as never,
       });
     } catch (e) {
       throw new BadRequestException(
@@ -611,4 +652,26 @@ function normaliseEmojiKey(input: string): string {
     if (tail && /^\d+$/.test(tail)) return tail;
   }
   return trimmed;
+}
+
+
+/**
+ * Apply equal-width padding to link buttons at SEND time only (buttons TZ).
+ * Stored labels stay exactly as the admin typed them.
+ */
+function applyEqualize(rows: unknown[] | null | undefined, equalize: boolean): unknown[] | null {
+  if (!equalize || !Array.isArray(rows)) return rows ?? null;
+  const links = extractLinkButtons(rows);
+  if (links.length < 2) return rows;
+  const padded = equalizeLabels(links);
+  const paddedRow = buttonsToRow(padded);
+  const others = rows
+    .map((row) => {
+      const comps = ((row as { components?: unknown[] })?.components ?? []).filter(
+        (c) => !(c as Record<string, unknown>)?.url,
+      );
+      return comps.length ? { type: 1, components: comps } : null;
+    })
+    .filter(Boolean) as unknown[];
+  return [...(paddedRow ? [paddedRow] : []), ...others];
 }

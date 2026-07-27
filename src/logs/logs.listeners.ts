@@ -15,6 +15,7 @@ import {
   TextChannel,
 } from 'discord.js';
 
+import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { GuildStorageService } from '../common/storage/guild-storage.service';
 import { SecurityBridge } from '../common/security-bridge.service';
 import { WebhookCache } from '../personalization/entities/webhook-cache.entity';
@@ -48,6 +49,7 @@ export class LogsListeners {
     private readonly alerts: AlertsService,
     private readonly securityBridge: SecurityBridge,
     private readonly guildStorage: GuildStorageService,
+    private readonly personalization: BotPersonalizationService,
     @Inject(Client) private readonly client: Client,
     @InjectRepository(WebhookCache)
     private readonly webhookCacheRepo: Repository<WebhookCache>,
@@ -60,7 +62,9 @@ export class LogsListeners {
       if (!channelId) return;
       const channel = guild.channels.cache.get(channelId);
       if (!channel?.isTextBased()) return;
-      await (channel as TextChannel).send({ embeds: [embed], files });
+      // Personalization audit (партия 2 §2.1): log posts are channel messages
+      // and respect the custom bot identity.
+      await this.personalization.sendBotMessage(guild, channel as TextChannel, { embeds: [embed], files });
     } catch (e) {
       this.logger.debug(`sendLog(${preset}) failed: ${(e as Error).message}`);
     }
@@ -120,7 +124,7 @@ export class LogsListeners {
     const verdict = await this.securityBridge.gateJoin(member).catch(() => 'allow' as const);
     if (verdict === 'kick') return;
 
-    const invite = await this.invites.resolveJoin(guild).catch(() => null);
+    const invite = await this.invites.resolveJoin(guild, member.id).catch(() => null);
     const accountAgeDays = Math.floor((Date.now() - member.user.createdTimestamp) / 86_400_000);
 
     await this.logEvents.create({

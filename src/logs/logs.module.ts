@@ -1,6 +1,7 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommonModule } from '../common/common.module';
+import { InviteAttribution } from '../dashboard/entities/overview-stats.entities';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { WebhookCache } from '../personalization/entities/webhook-cache.entity';
 import { AlertLog } from './entities/alert-log.entity';
@@ -23,7 +24,7 @@ import { MessageCacheService } from './message-cache.service';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([LogEvent, LogSettings, AlertSettings, AlertLog, WebhookCache]),
+    TypeOrmModule.forFeature([LogEvent, LogSettings, AlertSettings, AlertLog, WebhookCache, InviteAttribution]),
     CommonModule,
     // Dashboard imports Logs (event feed) and Logs needs GuildsService for
     // the access check — hence forwardRef on both sides.

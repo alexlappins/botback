@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { Client, Guild } from 'discord.js';
+
+import { InviteAttribution } from '../dashboard/entities/overview-stats.entities';
 import { Once, On, Context } from 'necord';
 import type { ContextOf } from 'necord';
 
@@ -14,7 +18,11 @@ export class InviteTrackerService {
   /** guildId → (inviteCode → uses) */
   private snapshots = new Map<string, Map<string, number>>();
 
-  constructor(@Inject(Client) private readonly client: Client) {}
+  constructor(
+    @InjectRepository(InviteAttribution)
+    private readonly attributionRepo: Repository<InviteAttribution>,
+    @Inject(Client) private readonly client: Client,
+  ) {}
 
   @Once('ready')
   async onReady() {
@@ -52,7 +60,10 @@ export class InviteTrackerService {
    * Called right after a member join: returns the invite whose counter grew
    * (code + inviter tag) or null when undetectable.
    */
-  async resolveJoin(guild: Guild): Promise<{ code: string; inviterTag: string | null } | null> {
+  async resolveJoin(
+    guild: Guild,
+    memberId?: string,
+  ): Promise<{ code: string; inviterTag: string | null } | null> {
     if (!guild.members.me?.permissions.has('ManageGuild')) return null;
     const prev = this.snapshots.get(guild.id);
     try {
@@ -62,6 +73,19 @@ export class InviteTrackerService {
       for (const invite of invites.values()) {
         const before = prev.get(invite.code) ?? 0;
         if ((invite.uses ?? 0) > before) {
+          // Persist attribution so the dashboard can rank invite sources and
+          // compute 14-day retention (dashboard overview §4.1).
+          if (memberId) {
+            await this.attributionRepo
+              .insert({
+                guildId: guild.id,
+                userId: memberId,
+                inviteCode: invite.code,
+                inviterId: invite.inviter?.id ?? null,
+                inviterTag: invite.inviter?.tag ?? null,
+              })
+              .catch(() => null);
+          }
           return { code: invite.code, inviterTag: invite.inviter?.tag ?? null };
         }
       }

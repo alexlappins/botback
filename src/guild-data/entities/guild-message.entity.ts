@@ -45,6 +45,10 @@ export class GuildMessage {
   @Column({ type: 'jsonb', nullable: true })
   componentsJson: unknown[] | null;
 
+  /** Pad link-button labels to equal visual width when sending (buttons TZ). */
+  @Column({ name: 'button_equalize_width', type: 'boolean', default: false })
+  buttonEqualizeWidth: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

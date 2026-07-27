@@ -538,6 +538,12 @@ export class AlertsService {
     }
   }
 
+  /**
+   * PERSONALIZATION EXCEPTION (партия 2 §2.2): Server Alerts deliberately
+   * bypass sendBotMessage. Security alerts must always come from the
+   * original "Level Up" bot — an attacker with Manage Server + custom
+   * personalization could otherwise disguise critical warnings.
+   */
   private async tryChannelPing(
     guild: Guild,
     userId: string,
