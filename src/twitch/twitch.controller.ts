@@ -1,3 +1,4 @@
+import { validateTemplateButtons } from '../guild-data/template-buttons';
 import {
   BadRequestException,
   Body,
@@ -85,6 +86,12 @@ export class TwitchController {
         currentStreamStartedAt: s.currentStreamStartedAt,
         contentTemplate: s.contentTemplate,
         embedConfig: s.embedConfig ?? {},
+        format: s.format ?? 'embed',
+        embedJson: s.embedJson ?? null,
+        buttons: s.buttons ?? [],
+        imageUrl: s.imageUrl ?? null,
+        offlineEnabled: s.offlineEnabled ?? false,
+        offlineTemplate: s.offlineTemplate ?? null,
         createdAt: s.createdAt,
       })),
     };
@@ -141,6 +148,12 @@ export class TwitchController {
       enabled?: boolean;
       contentTemplate?: string | null;
       embedConfig?: Partial<EmbedConfig>;
+      format?: string;
+      embedJson?: Record<string, unknown> | null;
+      buttons?: unknown;
+      imageUrl?: string | null;
+      offlineEnabled?: boolean;
+      offlineTemplate?: string | null;
     },
     @Req() req: Request,
   ) {
@@ -161,6 +174,30 @@ export class TwitchController {
     }
     if (body.embedConfig !== undefined) {
       row.embedConfig = sanitizeEmbedConfig(row.embedConfig ?? {}, body.embedConfig);
+    }
+    // Variation + its payloads (правки §7/§8). Saved for everyone; the sender
+    // is what enforces Premium, so settings survive a lapsed subscription.
+    if (body.format !== undefined) {
+      const f = String(body.format);
+      if (!['text', 'embed', 'image'].includes(f)) throw new BadRequestException('bad format');
+      row.format = f as 'text' | 'embed' | 'image';
+    }
+    if (body.embedJson !== undefined) {
+      row.embedJson =
+        body.embedJson && Object.keys(body.embedJson).length ? body.embedJson : null;
+    }
+    if (body.buttons !== undefined) {
+      // Same validator as message templates — one rule set for link buttons.
+      row.buttons = validateTemplateButtons(body.buttons) as unknown as Record<string, unknown>[];
+    }
+    if (body.imageUrl !== undefined) {
+      const url = body.imageUrl?.toString().trim() ?? '';
+      if (url && !/^https?:\/\//i.test(url)) throw new BadRequestException('imageUrl must be http(s)');
+      row.imageUrl = url || null;
+    }
+    if (body.offlineEnabled !== undefined) row.offlineEnabled = Boolean(body.offlineEnabled);
+    if (body.offlineTemplate !== undefined) {
+      row.offlineTemplate = body.offlineTemplate?.toString().slice(0, 2000) || null;
     }
     await this.streamRepo.save(row);
     return row;

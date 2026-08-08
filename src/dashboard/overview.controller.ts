@@ -45,11 +45,16 @@ export class OverviewController {
   async getOverview(
     @Param('guildId') guildId: string,
     @Query('period') period: string | undefined,
+    @Query('emojiPeriod') emojiPeriod: string | undefined,
     @Req() req: Request,
   ) {
     await this.ensureAccess(guildId, req);
     try {
-      return await this.overview.getOverview(guildId, period === 'all' ? 'all' : 'month');
+      return await this.overview.getOverview(
+        guildId,
+        period === 'all' ? 'all' : 'month',
+        emojiPeriod === 'all' ? 'all' : 'month',
+      );
     } catch (e) {
       throw new BadRequestException((e as Error).message);
     }

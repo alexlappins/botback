@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AttachmentBuilder, Client, EmbedBuilder, TextChannel } from 'discord.js';
-import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
@@ -381,16 +380,28 @@ export class EventAlertsService implements OnModuleInit {
     // Personalization audit (партия 2 §2.1): every alert flavour goes через
     // the single send point so custom name/avatar apply.
     const send = async () => {
-      if (format === 'card' && setting?.cardConfig) {
-        const buffer = await this.renderCard(setting.cardConfig, text).catch(() => null);
-        if (buffer) {
-          await this.personalization.sendBotMessage(guild!, channel as TextChannel, {
-            files: [new AttachmentBuilder(buffer, { name: 'alert.png' })],
-            content: suffix || undefined,
-          });
-          return;
+      if (format === 'card') {
+        // Image/GIF alerts ship the picture as an attachment — canvas overlay
+        // is gone because it froze GIFs on their first frame (правки §8).
+        const cfg = (setting?.cardConfig ?? {}) as { imageUrl?: string; backgroundUrl?: string };
+        const url = cfg.imageUrl || cfg.backgroundUrl;
+        if (url) {
+          try {
+            await this.personalization.sendBotMessage(guild!, channel as TextChannel, {
+              content: text + suffix,
+              files: [new AttachmentBuilder(url, { name: alertFileName(url) })],
+            });
+            return;
+          } catch (e) {
+            // Too large for this guild's boost tier → let Discord unfurl it.
+            this.logger.warn(`alert image upload failed: ${(e as Error).message}`);
+            await this.personalization.sendBotMessage(guild!, channel as TextChannel, {
+              content: `${text}${suffix}\n${url}`,
+            });
+            return;
+          }
         }
-        // §3.4 fallback → embed on render failure.
+        // No picture configured → fall through to the embed flavour.
       }
       if (format === 'embed' || format === 'card') {
         const embed = new EmbedBuilder().setColor(0x9146ff).setDescription(text + suffix).setTimestamp(new Date());
@@ -435,54 +446,12 @@ export class EventAlertsService implements OnModuleInit {
     await this.deliver(guildId, type, fake[type], true);
   }
 
-  // ── Image Card renderer (§3.4, welcome-engine style canvas) ─
+}
 
-  private async renderCard(cardConfig: Record<string, unknown>, text: string): Promise<Buffer> {
-    const W = 900;
-    const H = 300;
-    const cfg = cardConfig as { backgroundUrl?: string; textColor?: string; font?: string };
-    // GIF backgrounds can't take text overlay (§ test checklist) — the caller
-    // falls back before we get here if the URL ends with .gif.
-    if (cfg.backgroundUrl?.toLowerCase().endsWith('.gif')) throw new Error('gif background — no overlay');
-
-    const canvas = createCanvas(W, H);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#18181b';
-    ctx.fillRect(0, 0, W, H);
-    if (cfg.backgroundUrl) {
-      try {
-        const img = await loadImage(cfg.backgroundUrl);
-        ctx.drawImage(img, 0, 0, W, H);
-        ctx.fillStyle = 'rgba(0,0,0,0.35)';
-        ctx.fillRect(0, 0, W, H);
-      } catch {
-        /* keep solid background */
-      }
-    }
-    const family = ['sans-serif', 'serif', 'monospace'].includes(cfg.font ?? '') ? cfg.font! : 'sans-serif';
-    ctx.fillStyle = cfg.textColor ?? '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    // Wrap the text across up to 3 lines.
-    const words = text.split(' ');
-    const lines: string[] = [];
-    let line = '';
-    ctx.font = `bold 42px ${family}`;
-    for (const wrd of words) {
-      const probe = line ? `${line} ${wrd}` : wrd;
-      if (ctx.measureText(probe).width > W - 120 && line) {
-        lines.push(line);
-        line = wrd;
-      } else line = probe;
-      if (lines.length === 2) break;
-    }
-    if (line) lines.push(line);
-    const startY = H / 2 - ((lines.length - 1) * 50) / 2;
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = 8;
-    lines.forEach((l, i) => ctx.fillText(l, W / 2, startY + i * 50));
-    return canvas.toBuffer('image/png');
-  }
+/** Discord picks animation by extension — keep the original one. */
+function alertFileName(url: string): string {
+  const ext = /\.(gif|png|jpe?g|webp|mp4)$/i.exec(url.split('?')[0])?.[1]?.toLowerCase();
+  return `alert.${ext ?? 'png'}`;
 }
 
 function tierLabel(tier: string): string {

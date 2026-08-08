@@ -135,6 +135,8 @@ export class LogsListeners {
         userId: member.user.id,
         userTag: member.user.tag,
         avatarUrl: member.user.displayAvatarURL({ size: 128 }),
+        accountAgeDays,
+        ...(invite ? { inviteCode: invite.code, inviterTag: invite.inviterTag ?? null } : {}),
       },
     });
 
@@ -182,6 +184,7 @@ export class LogsListeners {
         payload: {
           userId: member.id,
           userTag: member.user?.tag ?? 'Unknown',
+          executorId: kickEntry.executor?.id ?? null,
           executorTag: kickEntry.executor?.tag ?? 'Unknown',
           reason: kickEntry.reason ?? 'Not specified',
         },
@@ -208,6 +211,7 @@ export class LogsListeners {
         userId: member.id,
         userTag: member.user?.tag ?? 'Unknown',
         avatarUrl: member.user?.displayAvatarURL?.({ size: 128 }) ?? undefined,
+        stayed,
       },
     });
     const embed = this.baseEmbed(0xed4245, 'Member left')
@@ -234,6 +238,8 @@ export class LogsListeners {
       payload: {
         userId: ban.user.id,
         userTag: ban.user.tag,
+        executorId: entry?.executor?.id ?? null,
+        executorTag: entry?.executor?.tag ?? null,
         reason: ban.reason ?? entry?.reason ?? 'Not specified',
       },
     });
@@ -291,6 +297,22 @@ export class LogsListeners {
             : []),
         );
       await this.sendLog(guild, 'ban', embed);
+    }
+
+    // Server boost — feed-only event, no Discord log channel (правки §5).
+    if (!oldMember.premiumSince && newMember.premiumSince) {
+      await this.logEvents.create({
+        guildId: guild.id,
+        type: 'activity',
+        kind: 'boost_add',
+        payload: {
+          userId: newMember.id,
+          userTag: newMember.user.tag,
+          avatarUrl: newMember.user.displayAvatarURL({ size: 128 }),
+          boostLevel: guild.premiumTier,
+          boostCount: guild.premiumSubscriptionCount ?? null,
+        },
+      });
     }
 
     // Nickname change (moderation preset).
@@ -372,7 +394,11 @@ export class LogsListeners {
       payload: {
         channelId: message.channel.id,
         channelName: 'name' in message.channel ? message.channel.name : undefined,
+        authorId,
         authorTag,
+        executorId: entry?.executor?.id ?? null,
+        // null ⇒ the author deleted it themselves (no audit entry is written).
+        executorTag: deleterTag,
         messageId: message.id,
         contentPreview: (cached?.content ?? message.content ?? '(unknown)').slice(0, 500),
       },
@@ -432,6 +458,8 @@ export class LogsListeners {
       kind: 'message_edit',
       payload: {
         channelId: newMsg.channel.id,
+        channelName: 'name' in newMsg.channel ? newMsg.channel.name : undefined,
+        authorId: newMsg.author?.id ?? cached?.authorId ?? null,
         authorTag: newMsg.author?.tag ?? cached?.authorTag ?? 'Unknown',
         messageId: newMsg.id,
         oldContent: before,
@@ -461,7 +489,13 @@ export class LogsListeners {
       guildId: ch.guild.id,
       type: 'channel',
       kind: 'channel_create',
-      payload: { channelId: ch.id, channelName: ch.name, channelType: ch.type },
+      payload: {
+        channelId: ch.id,
+        channelName: ch.name,
+        channelType: ch.type,
+        executorId: entry?.executor?.id ?? null,
+        executorTag: entry?.executor?.tag ?? null,
+      },
     });
     const embed = this.baseEmbed(0x57f287, 'Channel created').addFields(
       { name: 'Channel', value: `${ch.name} (${ch})`, inline: true },
@@ -481,7 +515,12 @@ export class LogsListeners {
       guildId: guild.id,
       type: 'channel',
       kind: 'channel_delete',
-      payload: { channelId: ch.id, channelName: ch.name },
+      payload: {
+        channelId: ch.id,
+        channelName: ch.name,
+        executorId: entry?.executor?.id ?? null,
+        executorTag: entry?.executor?.tag ?? null,
+      },
     });
     const embed = this.baseEmbed(0xed4245, 'Channel deleted').addFields(
       { name: 'Name', value: ch.name, inline: true },

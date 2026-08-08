@@ -45,7 +45,11 @@ export class OverviewService {
   ) {}
 
   /** §"API" — one payload for the whole page, 30s client cache. */
-  async getOverview(guildId: string, period: 'month' | 'all'): Promise<Record<string, unknown>> {
+  async getOverview(
+    guildId: string,
+    period: 'month' | 'all',
+    emojiPeriod: 'month' | 'all' = 'month',
+  ): Promise<Record<string, unknown>> {
     const guild = this.client.guilds.cache.get(guildId);
     if (!guild) throw new Error('Bot is not on this server');
     const isPremium = await this.premium.isPremium(guildId);
@@ -55,12 +59,23 @@ export class OverviewService {
       this.milestone(guild, isPremium),
       this.securityScore(guild),
       this.topInvites(guild, isPremium),
-      this.topEmojis(guildId),
+      this.topEmojis(guildId, emojiPeriod === 'all' && isPremium ? 'all' : 'month'),
       this.topMembers(guild, period === 'all' && isPremium ? 'all' : 'month'),
       this.recentEvents(guildId),
     ]);
 
-    return { server, milestone, security, invites, emojis, members, events, premium: isPremium, period };
+    return {
+      server,
+      milestone,
+      security,
+      invites,
+      emojis,
+      members,
+      events,
+      premium: isPremium,
+      period,
+      emojiPeriod,
+    };
   }
 
   /** Lightweight endpoint polled every 10s (online + live badge). */
@@ -257,17 +272,25 @@ export class OverviewService {
 
   // ── §4.2.1 Top emojis ───────────────────────────────────
 
-  private async topEmojis(guildId: string) {
-    const since = new Date(Date.now() - 7 * 86_400_000);
-    return this.emojiRepo
+  private async topEmojis(guildId: string, period: 'month' | 'all') {
+    const qb = this.emojiRepo
       .createQueryBuilder('e')
       .select('e.emoji_key', 'key')
       .addSelect('MAX(e.emoji_name)', 'name')
       .addSelect('MAX(e.display)', 'display')
       .addSelect('bool_or(e.is_custom)', 'isCustom')
       .addSelect('COUNT(*)::int', 'count')
-      .where('e.guild_id = :guildId', { guildId })
-      .andWhere('e.created_at >= :since', { since })
+      .where('e.guild_id = :guildId', { guildId });
+
+    // "This Month" starts on the 1st, same rule as Top Members.
+    if (period === 'month') {
+      const monthStart = new Date();
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
+      qb.andWhere('e.created_at >= :since', { since: monthStart });
+    }
+
+    return qb
       .groupBy('e.emoji_key')
       .orderBy('COUNT(*)', 'DESC')
       .limit(3)
@@ -332,11 +355,104 @@ export class OverviewService {
       order: { createdAt: 'DESC' },
       take: 5,
     });
-    return rows.map((r) => ({
-      id: r.id,
-      kind: r.kind,
-      createdAt: r.createdAt,
-      payload: r.payload,
-    }));
+    const guild = this.client.guilds.cache.get(guildId);
+    return rows.map((r) => this.normalizeEvent(r, guild));
+  }
+
+  /**
+   * log_events.payload is a free-form bag whose shape grew per listener. The
+   * dashboard needs one predictable structure — actor / target / channel /
+   * reason / meta — so the feed can render a sentence per kind (правки §5).
+   * Legacy rows written before this change still map correctly.
+   */
+  private normalizeEvent(row: LogEvent, guild?: Guild) {
+    const p = (row.payload ?? {}) as Record<string, unknown>;
+    const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+
+    const person = (
+      id: unknown,
+      tag: unknown,
+      avatar?: unknown,
+    ): { id: string | null; tag: string; avatarUrl: string | null } | null => {
+      const tagStr = str(tag);
+      const idStr = str(id);
+      if (!tagStr && !idStr) return null;
+      return {
+        id: idStr,
+        tag: tagStr ?? idStr ?? 'unknown',
+        avatarUrl: str(avatar) ?? this.avatarFor(idStr, guild),
+      };
+    };
+
+    const member = person(p.userId, p.userTag, p.avatarUrl);
+    const executor = person(p.executorId, p.executorTag);
+    const author = person(p.authorId, p.authorTag);
+    const channel =
+      str(p.channelId) || str(p.channelName)
+        ? { id: str(p.channelId), name: str(p.channelName) ?? this.channelName(p.channelId, guild) }
+        : null;
+
+    // Who acted vs who it happened to differs per kind — see the templates.
+    let actor = member;
+    let target: typeof member = null;
+    switch (row.kind) {
+      case 'member_kick':
+      case 'ban_add':
+      case 'member_warn':
+      case 'timeout':
+      case 'timeout_remove':
+        actor = executor;
+        target = member;
+        break;
+      case 'message_delete':
+        actor = executor; // null when the author deleted their own message
+        target = author;
+        break;
+      case 'message_edit':
+        actor = author;
+        break;
+      default:
+        break;
+    }
+
+    const known = new Set([
+      'userId',
+      'userTag',
+      'avatarUrl',
+      'executorId',
+      'executorTag',
+      'authorId',
+      'authorTag',
+      'channelId',
+      'channelName',
+      'reason',
+    ]);
+    const meta: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(p)) if (!known.has(k)) meta[k] = v;
+
+    return {
+      id: row.id,
+      kind: row.kind,
+      createdAt: row.createdAt,
+      actor,
+      target,
+      channel,
+      reason: str(p.reason),
+      meta,
+      // Kept so anything still reading the raw bag keeps working.
+      payload: row.payload,
+    };
+  }
+
+  private avatarFor(userId: string | null, guild?: Guild): string | null {
+    if (!userId) return null;
+    const user = guild?.members.cache.get(userId)?.user ?? this.client.users.cache.get(userId);
+    return user?.displayAvatarURL({ size: 32 }) ?? null;
+  }
+
+  private channelName(channelId: unknown, guild?: Guild): string | null {
+    if (typeof channelId !== 'string') return null;
+    const ch = guild?.channels.cache.get(channelId);
+    return ch && 'name' in ch ? ch.name : null;
   }
 }

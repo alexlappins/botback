@@ -12,7 +12,10 @@ export type LogEventType =
   | 'messages'
   | 'moderation'
   | 'channel'
-  | 'banKick';
+  | 'banKick'
+  /** Feed-only categories: never routed to a Discord log channel. */
+  | 'activity'
+  | 'stream';
 
 /** Конкретное событие для отображения в ленте */
 export type LogEventKind =
@@ -25,7 +28,14 @@ export type LogEventKind =
   | 'channel_delete'
   | 'ban_add'
   | 'timeout'
-  | 'timeout_remove';
+  | 'timeout_remove'
+  /** Dashboard feed additions (правки §5). */
+  | 'member_warn'
+  | 'boost_add'
+  | 'level_up'
+  | 'reaction_spike'
+  | 'stream_online'
+  | 'stream_offline';
 
 @Entity('log_events')
 @Index('IDX_log_events_guild_created', ['guildId', 'createdAt'])

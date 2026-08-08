@@ -4,7 +4,13 @@ import { Repository } from 'typeorm';
 import { Context, On } from 'necord';
 import type { ContextOf } from 'necord';
 
+import { LogEvent } from '../logs/entities/log-event.entity';
 import { EmojiUsage, GuildMessageStat } from './entities/overview-stats.entities';
+
+/** Reaction spike: N reactions in one channel inside the window (правки §5). */
+const SPIKE_WINDOW_MS = 5 * 60_000;
+const SPIKE_THRESHOLD = 25;
+const SPIKE_COOLDOWN_MS = 30 * 60_000;
 
 /**
  * Passive collectors feeding the dashboard Overview: per-day message counts
@@ -20,7 +26,13 @@ export class OverviewStatsListeners {
     private readonly messageStatRepo: Repository<GuildMessageStat>,
     @InjectRepository(EmojiUsage)
     private readonly emojiRepo: Repository<EmojiUsage>,
+    @InjectRepository(LogEvent)
+    private readonly logEventRepo: Repository<LogEvent>,
   ) {}
+
+  /** `guildId:channelId` → reaction timestamps inside the rolling window. */
+  private readonly spikeWindow = new Map<string, number[]>();
+  private readonly spikeCooldown = new Map<string, number>();
 
   private today(): string {
     return new Date().toISOString().slice(0, 10);
@@ -56,8 +68,43 @@ export class OverviewStatsListeners {
         isCustom,
         display: isCustom ? `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>` : (emoji.name ?? '❔'),
       });
+
+      await this.trackSpike(guildId, reaction.message.channelId);
     } catch (e) {
       this.logger.debug(`emoji stat failed: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * Counts reactions per channel in memory and records one feed event when a
+   * channel lights up. In-memory on purpose: a missed spike after a restart is
+   * harmless, and this runs on every reaction in the guild.
+   */
+  private async trackSpike(guildId: string, channelId: string) {
+    const key = `${guildId}:${channelId}`;
+    const now = Date.now();
+
+    const hits = (this.spikeWindow.get(key) ?? []).filter((t) => now - t < SPIKE_WINDOW_MS);
+    hits.push(now);
+    this.spikeWindow.set(key, hits);
+
+    if (hits.length < SPIKE_THRESHOLD) return;
+    const lastFired = this.spikeCooldown.get(key) ?? 0;
+    if (now - lastFired < SPIKE_COOLDOWN_MS) return;
+    this.spikeCooldown.set(key, now);
+
+    await this.logEventRepo.save(
+      this.logEventRepo.create({
+        guildId,
+        type: 'activity',
+        kind: 'reaction_spike',
+        payload: {
+          channelId,
+          count: hits.length,
+          windowMinutes: SPIKE_WINDOW_MS / 60_000,
+        },
+      }),
+    );
+    this.spikeWindow.set(key, []);
   }
 }

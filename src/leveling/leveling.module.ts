@@ -1,6 +1,8 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { LogEvent } from '../logs/entities/log-event.entity';
+
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { FeatureFlagsModule } from '../common/feature-flags/feature-flags.module';
 import { ServerTemplate } from '../server-templates/entities/server-template.entity';
@@ -47,6 +49,9 @@ import { VoiceTickService } from './voice-tick.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      // Feed rows for the dashboard Overview (правки §5) — repo only, no
+      // dependency on LogsModule, so no circular import.
+      LogEvent,
       ServerLevelingSettings,
       ServerTier,
       UserXp,

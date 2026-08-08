@@ -75,6 +75,34 @@ export class StreamSubscription {
   @Column({ name: 'content_template', type: 'text', nullable: true })
   contentTemplate: string | null;
 
+  /**
+   * Notification variation (правки §7/§8):
+   *   text  — plain message from contentTemplate
+   *   embed — full embed editor (Premium) or the legacy embedConfig
+   *   image — one picture/GIF, nothing else
+   */
+  @Column({ type: 'varchar', length: 8, default: 'embed' })
+  format: 'text' | 'embed' | 'image';
+
+  /** Full Message-Templates-shaped embed; Premium only. */
+  @Column({ name: 'embed_json', type: 'jsonb', nullable: true })
+  embedJson: Record<string, unknown> | null;
+
+  /** Up to 3 link buttons, same payload as message templates. */
+  @Column({ type: 'jsonb', nullable: true })
+  buttons: Record<string, unknown>[] | null;
+
+  /** Image/GIF/MP4 sent for the `image` variation. */
+  @Column({ name: 'image_url', type: 'text', nullable: true })
+  imageUrl: string | null;
+
+  /** Post a message when the stream ends (Premium, TZ-A §1 follow-up). */
+  @Column({ name: 'offline_enabled', type: 'boolean', default: false })
+  offlineEnabled: boolean;
+
+  @Column({ name: 'offline_template', type: 'text', nullable: true })
+  offlineTemplate: string | null;
+
   @Column({ name: 'embed_config', type: 'jsonb', default: () => "'{}'::jsonb" })
   embedConfig: EmbedConfig;
 

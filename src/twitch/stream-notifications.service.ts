@@ -4,12 +4,14 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   Client,
   EmbedBuilder,
   MessageFlags,
   type ColorResolvable,
+  type Guild,
 } from 'discord.js';
 import { Repository } from 'typeorm';
 
@@ -20,6 +22,8 @@ import {
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
 import { TwitchHelixService, type TwitchStream, type TwitchUser } from './twitch-helix.service';
+import { LogEvent } from '../logs/entities/log-event.entity';
+import { buttonsToRow, validateTemplateButtons } from '../guild-data/template-buttons';
 
 export interface StreamOnlineEvent {
   broadcasterUserId: string;
@@ -54,6 +58,8 @@ export class StreamNotificationsService {
     @Inject(Client) private readonly discord: Client,
     @InjectRepository(StreamSubscription)
     private readonly streamRepo: Repository<StreamSubscription>,
+    @InjectRepository(LogEvent)
+    private readonly logEventRepo: Repository<LogEvent>,
     private readonly helix: TwitchHelixService,
     private readonly premium: PremiumService,
     private readonly personalization: BotPersonalizationService,
@@ -134,6 +140,11 @@ export class StreamNotificationsService {
         void this.securityBridge
           .onStreamOnline?.(sub.guildId, sub.id, sub.platformUsername, stream?.title ?? null)
           .catch(() => null);
+        void this.recordFeedEvent(sub.guildId, 'stream_online', {
+          userTag: sub.platformUsername,
+          game: stream?.game_name ?? null,
+          title: stream?.title ?? null,
+        });
       } catch (e) {
         this.logger.warn(
           `Failed to send Twitch notification for ${sub.platformUsername} in ${sub.guildId}: ${(e as Error).message}`,
@@ -147,14 +158,57 @@ export class StreamNotificationsService {
       where: { platform: 'twitch', platformUserId: event.broadcasterUserId },
     });
     for (const sub of subs) {
+      const duration = sub.currentStreamStartedAt
+        ? formatDuration(Date.now() - sub.currentStreamStartedAt.getTime())
+        : null;
+
       sub.isLive = false;
       sub.currentStreamId = null;
       sub.currentStreamStartedAt = null;
       await this.streamRepo.save(sub);
+
       void this.securityBridge
         .onStreamOffline?.(sub.guildId, sub.id, sub.platformUsername)
         .catch(() => null);
+      void this.recordFeedEvent(sub.guildId, 'stream_offline', {
+        userTag: sub.platformUsername,
+        duration,
+      });
+
+      // Offline notice — Premium only, opt-in per tracked channel.
+      if (sub.offlineEnabled && (await this.isSubActiveForPlan(sub))) {
+        await this.sendOfflineNotice(sub, duration).catch((e: Error) =>
+          this.logger.warn(`offline notice for ${sub.guildId}: ${e.message}`),
+        );
+      }
     }
+  }
+
+  private async sendOfflineNotice(sub: StreamSubscription, duration: string | null): Promise<void> {
+    if (!(await this.premium.isPremium(sub.guildId))) return;
+    const guild = this.discord.guilds.cache.get(sub.guildId);
+    const channel = guild?.channels.cache.get(sub.discordChannelId);
+    if (!guild || !channel?.isTextBased()) return;
+
+    const tpl = sub.offlineTemplate?.trim() || '{streamer} has ended the stream.';
+    const content = renderTemplate(tpl, {
+      streamer: sub.platformUsername,
+      duration: duration ?? '',
+      url: `https://twitch.tv/${sub.platformUsername}`,
+    });
+    if (!content.trim()) return;
+    await this.personalization.sendBotMessage(guild, channel as never, { content });
+  }
+
+  /** Dashboard Overview feed row (правки §5). Never blocks delivery. */
+  private async recordFeedEvent(
+    guildId: string,
+    kind: 'stream_online' | 'stream_offline',
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.logEventRepo
+      .save(this.logEventRepo.create({ guildId, type: 'stream', kind, payload }))
+      .catch(() => null);
   }
 
   // ── Embed render + send ──────────────────────────────────
@@ -177,12 +231,53 @@ export class StreamNotificationsService {
     }
 
     const vars = this.buildVariables(event, stream, user);
-    const cfg = sub.embedConfig ?? {};
-    const { embed, button } = this.renderEmbed(cfg, vars, user, stream);
+    const isPremium = await this.premium.isPremium(sub.guildId);
+    // Embed customisation is Premium (правки §1). Settings stay in the DB, so a
+    // renewal restores the admin's design without re-entering it.
+    const cfg = isPremium ? (sub.embedConfig ?? {}) : {};
     const content = renderTemplate(sub.contentTemplate ?? cfg.contentTemplate ?? '', vars);
-    const row = button
-      ? new ActionRowBuilder<ButtonBuilder>().addComponents(button)
-      : null;
+    // Custom variations are Premium; free guilds always get the default embed.
+    const format = isPremium ? (sub.format ?? 'embed') : 'embed';
+
+    // ── Image / GIF variation: just the picture, nothing else (правки §8) ──
+    if (format === 'image' && sub.imageUrl) {
+      await this.sendImageOnly(guild, channel, sub.imageUrl);
+      return;
+    }
+
+    const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+    const linkRow = this.buildButtonRow(sub, vars, isPremium);
+    if (linkRow) rows.push(linkRow);
+
+    // ── Text variation: plain message, no embed ──
+    if (format === 'text') {
+      if (!content.trim() && !rows.length) return;
+      await this.personalization
+        .sendBotMessage(guild, channel as never, {
+          content: content || undefined,
+          components: rows.length ? rows : undefined,
+        })
+        .catch((e: Error) => this.logger.warn(`send for ${sub.guildId}: ${e.message}`));
+      return;
+    }
+
+    // ── Embed variation: full editor payload on Premium, legacy config otherwise ──
+    let embed: EmbedBuilder;
+    let defaultButton: ButtonBuilder | null = null;
+    if (isPremium && sub.embedJson && Object.keys(sub.embedJson).length) {
+      embed = new EmbedBuilder(
+        substituteVars(sub.embedJson, vars, stream) as never,
+      );
+    } else {
+      const legacy = this.renderEmbed(cfg, vars, user, stream);
+      embed = legacy.embed;
+      defaultButton = legacy.button;
+    }
+    // The stock "Watch on Twitch" button only appears when the admin didn't
+    // define their own — otherwise we'd push a fourth button onto the row.
+    if (!rows.length && defaultButton) {
+      rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(defaultButton));
+    }
 
     // If the admin's content text contains a URL we don't want Discord to add
     // its own auto-unfurl preview underneath our hand-rolled embed.
@@ -192,13 +287,66 @@ export class StreamNotificationsService {
       .sendBotMessage(guild, channel as never, {
         content: content || undefined,
         embeds: [embed],
-        components: row ? [row] : undefined,
+        components: rows.length ? rows : undefined,
         flags: contentHasUrl ? MessageFlags.SuppressEmbeds : undefined,
       })
       .catch((e: Error) => {
         // Most common: bot missing Send Messages / Embed Links in this channel.
         this.logger.warn(`send for ${sub.guildId}/${sub.discordChannelId}: ${e.message}`);
       });
+  }
+
+  /**
+   * GIFs only animate when they arrive as an attachment — inside embed.image
+   * Discord freezes them on the first frame (правки §8). If the upload is
+   * rejected (too large for this guild's boost tier) we fall back to posting
+   * the bare URL, which Discord unfurls and animates as well.
+   */
+  private async sendImageOnly(guild: Guild, channel: unknown, url: string): Promise<void> {
+    const name = fileNameFor(url);
+    try {
+      await this.personalization.sendBotMessage(guild, channel as never, {
+        files: [new AttachmentBuilder(url, { name })],
+      });
+    } catch (e) {
+      this.logger.warn(`image attachment failed, falling back to URL: ${(e as Error).message}`);
+      await this.personalization
+        .sendBotMessage(guild, channel as never, { content: url })
+        .catch(() => null);
+    }
+  }
+
+  /** Admin-defined link buttons (max 3, Premium) for text/embed variations. */
+  private buildButtonRow(
+    sub: StreamSubscription,
+    vars: Record<string, string>,
+    isPremium: boolean,
+  ): ActionRowBuilder<ButtonBuilder> | null {
+    if (!isPremium || !sub.buttons?.length) return null;
+    try {
+      const buttons = validateTemplateButtons(
+        sub.buttons.map((b) => ({
+          ...b,
+          label: renderTemplate(String(b.label ?? ''), vars),
+          url: renderTemplate(String(b.url ?? ''), vars),
+        })),
+      );
+      const row = buttonsToRow(buttons);
+      if (!row) return null;
+      return new ActionRowBuilder<ButtonBuilder>().addComponents(
+        ...buttons.map((b) => {
+          const btn = new ButtonBuilder()
+            .setLabel(b.label.slice(0, 80))
+            .setStyle(ButtonStyle.Link)
+            .setURL(b.url);
+          if (b.emoji) btn.setEmoji(b.emoji);
+          return btn;
+        }),
+      );
+    } catch (e) {
+      this.logger.warn(`invalid buttons on sub ${sub.id}: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /**
@@ -314,6 +462,42 @@ function renderTemplate(tpl: string, vars: Record<string, string>): string {
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
   return s.slice(0, Math.max(0, max - 1)) + '…';
+}
+
+/** Walk the stored embed JSON and render {vars} inside every string field. */
+function substituteVars(
+  embedJson: Record<string, unknown>,
+  vars: Record<string, string>,
+  stream: TwitchStream | null,
+): Record<string, unknown> {
+  const thumb = stream?.thumbnail_url
+    ? `${stream.thumbnail_url.replace('{width}', '1280').replace('{height}', '720')}?t=${Date.now()}`
+    : '';
+  const all = { ...vars, thumbnail: thumb };
+
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') return renderTemplate(value, all);
+    if (Array.isArray(value)) return value.map(walk);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]));
+    }
+    return value;
+  };
+  return walk(embedJson) as Record<string, unknown>;
+}
+
+function formatDuration(ms: number): string {
+  const totalMinutes = Math.max(1, Math.round(ms / 60_000));
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** Discord decides animation by extension, so keep the original one. */
+function fileNameFor(url: string): string {
+  const clean = url.split('?')[0];
+  const ext = /\.(gif|png|jpe?g|webp|mp4)$/i.exec(clean)?.[1]?.toLowerCase();
+  return `stream.${ext ?? 'png'}`;
 }
 
 function isHex(v: string | undefined): v is string {

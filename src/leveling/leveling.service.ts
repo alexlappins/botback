@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Client, type Guild, type GuildMember } from 'discord.js';
 import { In, Repository } from 'typeorm';
 
+import { LogEvent } from '../logs/entities/log-event.entity';
 import { FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
@@ -47,6 +48,8 @@ export class LevelingService {
   private readonly logger = new Logger(LevelingService.name);
 
   constructor(
+    @InjectRepository(LogEvent)
+    private readonly logEventRepo: Repository<LogEvent>,
     @Inject(Client) private readonly client: Client,
     @InjectRepository(ServerLevelingSettings)
     private readonly settingsRepo: Repository<ServerLevelingSettings>,
@@ -272,6 +275,26 @@ export class LevelingService {
     result: AwardXpResult,
   ): Promise<void> {
     if (!result.leveledUp) return;
+
+    // Dashboard feed row (правки §5). Written before the notification checks —
+    // the feed shows level-ups even when channel announcements are disabled.
+    this.logEventRepo
+      .save(
+        this.logEventRepo.create({
+          guildId: guild.id,
+          type: 'activity',
+          kind: 'level_up',
+          payload: {
+            userId: member.id,
+            userTag: member.user.tag,
+            avatarUrl: member.user.displayAvatarURL({ size: 128 }),
+            level: result.newLevel,
+            oldLevel: result.oldLevel,
+            tier: result.newTier?.name ?? null,
+          },
+        }),
+      )
+      .catch(() => null);
 
     const settings = await this.getSettings(guild.id);
 

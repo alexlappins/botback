@@ -2,6 +2,8 @@ import { forwardRef, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { LogEvent } from '../logs/entities/log-event.entity';
+
 import { FeatureFlagsModule } from '../common/feature-flags/feature-flags.module';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { LevelingModule } from '../leveling/leveling.module';
@@ -47,6 +49,8 @@ import { TwitchWebhookController } from './twitch-webhook.controller';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      // Overview feed rows for stream_online/offline (правки §5).
+      LogEvent,
       StreamSubscription,
       PlatformEventSubscription,
       TwitchConnection,
