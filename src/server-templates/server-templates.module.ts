@@ -24,12 +24,16 @@ import { GoodbyeTemplate } from '../welcome/entities/goodbye-template.entity';
 import { NoCacheInterceptor } from './no-cache.interceptor';
 import { TemplateAccessAdminController, TemplateAccessController } from './template-access.controller';
 import { ServerTemplatesController } from './server-templates.controller';
+import { TemplateVersion } from './entities/template-version.entity';
 import { TemplateInstallService } from './template-install.service';
+import { TemplateValidationService } from './template-validation.service';
+import { TemplateVersionsService } from './template-versions.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       ServerTemplate,
+      TemplateVersion,
       TemplateRole,
       TemplateCategory,
       TemplateChannel,
@@ -53,7 +57,7 @@ import { TemplateInstallService } from './template-install.service';
     LevelingModule,
   ],
   controllers: [ServerTemplatesController, TemplateAccessController, TemplateAccessAdminController],
-  providers: [TemplateInstallService, NoCacheInterceptor],
-  exports: [TemplateInstallService],
+  providers: [TemplateInstallService, NoCacheInterceptor, TemplateVersionsService, TemplateValidationService],
+  exports: [TemplateInstallService, TemplateVersionsService, TemplateValidationService, TypeOrmModule],
 })
 export class ServerTemplatesModule {}

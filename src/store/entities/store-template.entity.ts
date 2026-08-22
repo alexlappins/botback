@@ -92,6 +92,10 @@ export class StoreTemplate {
   featuredOrder: number;
 
   /** Cheap proxy for "Popular" sort. Bumped on each successful checkout. */
+  /** Product page views — the denominator of view→purchase conversion. */
+  @Column({ name: 'view_count', type: 'int', default: 0 })
+  viewCount: number;
+
   @Column({ name: 'purchase_count', type: 'int', default: 0 })
   purchaseCount: number;
 

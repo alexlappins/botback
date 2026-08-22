@@ -7,6 +7,8 @@ import type Stripe from 'stripe';
 import { ServerTemplate } from '../server-templates/entities/server-template.entity';
 import { UserTemplateAccess } from '../server-templates/entities/user-template-access.entity';
 import { StripeService } from '../premium/stripe.service';
+import { BotEventsService } from '../dev-panel/bot-events.service';
+import { PromoCodesService } from './promo-codes.service';
 import { Purchase } from './entities/purchase.entity';
 import { StoreTemplate, type ProductStatus, type StoreCategory } from './entities/store-template.entity';
 
@@ -43,6 +45,8 @@ export class StoreService {
   private readonly logger = new Logger(StoreService.name);
 
   constructor(
+    private readonly botEvents: BotEventsService,
+    private readonly promoCodes: PromoCodesService,
     @InjectRepository(StoreTemplate)
     private readonly storeTemplateRepo: Repository<StoreTemplate>,
     @InjectRepository(ServerTemplate)
@@ -335,7 +339,7 @@ export class StoreService {
    * Buy click (TZ-1 §4.1): returns a Stripe Checkout URL for this product.
    * No cart, no intermediate pages — the frontend redirects straight there.
    */
-  async checkout(userId: string, key: string): Promise<{ url: string }> {
+  async checkout(userId: string, key: string, promoCodeRaw?: string): Promise<{ url: string }> {
     const st = await this.storeTemplateRepo
       .createQueryBuilder('st')
       .innerJoinAndSelect('st.template', 't')
@@ -346,15 +350,23 @@ export class StoreService {
     if (st.price <= 0) throw new BadRequestException('Product has no valid price');
 
     const pub = this.toPublic(st);
+    // Validate the promo BEFORE creating the session: a bad code must fail
+    // here with a clear message, not silently charge full price.
+    const applied = promoCodeRaw?.trim()
+      ? await this.promoCodes.apply(promoCodeRaw, st.id, st.price)
+      : null;
+
     const url = await this.stripeService.createProductCheckoutSession({
       productId: st.id,
       templateId: st.templateId,
       slug: pub.slug,
       name: pub.name,
-      price: st.price,
+      price: applied ? applied.finalPrice : st.price,
       currency: st.currency,
       coverImageUrl: pub.coverImageUrl,
       userId,
+      promoCode: applied?.promo.code ?? null,
+      discount: applied?.discount ?? null,
     });
     return { url };
   }
@@ -396,8 +408,18 @@ export class StoreService {
       status: 'paid',
       provider: 'stripe',
       externalPaymentId: paymentIntentId,
+      promoCode: meta.promo_code ?? null,
+      discountAmount: Number(meta.discount ?? 0) || 0,
+      // Pin the current published version so later edits can't break this sale.
+      templateVersionId: await this.latestVersionId(st.templateId),
     });
     await this.purchaseRepo.save(purchase);
+
+    if (meta.promo_code) {
+      // Counted only on a completed payment — an abandoned checkout must not
+      // burn one of the limited uses.
+      await this.promoCodes.consume(meta.promo_code).catch(() => null);
+    }
 
     const existingAccess = await this.accessRepo.findOne({ where: { userId, templateId: st.templateId } });
     if (!existingAccess) {
@@ -406,6 +428,13 @@ export class StoreService {
     await this.storeTemplateRepo.increment({ id: st.id }, 'purchaseCount', 1).catch(() => null);
 
     this.logger.log(`Shop sale: ${st.slug ?? st.id} → user ${userId} (${purchase.amount} ${purchase.currency})`);
+    void this.botEvents.record({
+      kind: 'template_purchase',
+      userId,
+      amount: purchase.amount,
+      currency: purchase.currency,
+      meta: { productName: st.name ?? st.template?.name ?? null, purchaseId: purchase.id },
+    });
     await this.notifySale(purchase, this.toPublic(st)).catch((e) =>
       this.logger.warn(`Sale notification failed: ${(e as Error).message}`),
     );
@@ -512,7 +541,55 @@ export class StoreService {
     }
     p.status = 'refunded';
     await this.purchaseRepo.save(p);
+    void this.botEvents.record({
+      kind: 'refund',
+      userId: p.userId,
+      guildId: p.deployedGuildId,
+      amount: p.amount,
+      currency: p.currency,
+      meta: { purchaseId: p.id },
+    });
     return { ok: true };
+  }
+
+  /** Newest published version of a template, or null if none exists yet. */
+  private async latestVersionId(templateId: string): Promise<string | null> {
+    const rows = await this.purchaseRepo.query(
+      `SELECT id FROM template_versions WHERE template_id = $1 ORDER BY version DESC LIMIT 1`,
+      [templateId],
+    );
+    return (rows as { id: string }[])[0]?.id ?? null;
+  }
+
+  /**
+   * Bump the view counter for a product page. Fire-and-forget: a failure here
+   * must never break the product page, and an approximate count is fine for a
+   * conversion figure.
+   */
+  async countView(key: string): Promise<void> {
+    await this.storeTemplateRepo
+      .query(
+        `UPDATE store_templates SET view_count = view_count + 1
+         WHERE slug = $1 OR id::text = $1 OR template_id::text = $1`,
+        [key],
+      )
+      .catch(() => null);
+  }
+
+  /** Price preview for a promo code, used by the product page. */
+  async previewPromo(code: string, productId: string) {
+    const st = await this.storeTemplateRepo
+      .createQueryBuilder('st')
+      .where('(st.slug = :key OR st.id::text = :key OR st.template_id::text = :key)', { key: productId })
+      .getOne();
+    if (!st) throw new BadRequestException('Product not found');
+    const applied = await this.promoCodes.apply(code, st.id, st.price);
+    return {
+      code: applied.promo.code,
+      discount: applied.discount,
+      finalPrice: applied.finalPrice,
+      currency: st.currency,
+    };
   }
 
   /** Used by the install flow to validate ownership. */

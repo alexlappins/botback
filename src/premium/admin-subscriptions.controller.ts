@@ -19,6 +19,7 @@ import { AdminGuard } from '../auth/admin.guard';
 import { SessionGuard } from '../auth/session.guard';
 import type { SessionUser } from '../auth/session.serializer';
 import { GuildSubscription } from './entities/guild-subscription.entity';
+import { PremiumPayment } from './entities/premium-payment.entity';
 import { SubscriptionAuditLog } from './entities/subscription-audit-log.entity';
 import { PremiumService } from './premium.service';
 import { StripeService } from './stripe.service';
@@ -51,6 +52,8 @@ export class AdminSubscriptionsController {
     private readonly subRepo: Repository<GuildSubscription>,
     @InjectRepository(SubscriptionAuditLog)
     private readonly auditRepo: Repository<SubscriptionAuditLog>,
+    @InjectRepository(PremiumPayment)
+    private readonly paymentRepo: Repository<PremiumPayment>,
   ) {}
 
   private getAdmin(req: Request): SessionUser {
@@ -82,6 +85,9 @@ export class AdminSubscriptionsController {
         plan: r.plan,
         source: r.provider === 'stripe' ? 'stripe' : 'manual',
         until: r.currentPeriodEnd ? r.currentPeriodEnd.toISOString() : null,
+        // When this guild first got premium — the only history available for
+        // subscriptions bought before the payments ledger existed.
+        since: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
       };
     });
@@ -176,6 +182,19 @@ export class AdminSubscriptionsController {
         durationDays: days,
         reason: body?.reason?.trim() || null,
         source: 'manual',
+      }),
+    );
+    // Gifts belong in the Sales ledger too — otherwise the premium count there
+    // would only ever show paid subscriptions.
+    await this.paymentRepo.save(
+      this.paymentRepo.create({
+        guildId,
+        guildName: guild?.name ?? null,
+        provider: 'manual',
+        amount: 0,
+        periodEnd: until,
+        kind: 'grant',
+        adminName: admin.username,
       }),
     );
     return status;

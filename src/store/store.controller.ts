@@ -85,18 +85,33 @@ export class StoreController {
   /** Product page payload — `key` is the slug (or legacy row id). */
   @Get('templates/:key')
   @Header('Cache-Control', 'no-store')
-  getOne(@Param('key') key: string) {
-    return this.store.getBySlugOrId(key);
+  async getOne(@Param('key') key: string) {
+    const product = await this.store.getBySlugOrId(key);
+    // View counter feeds the view→purchase conversion in the dev panel.
+    void this.store.countView(key);
+    return product;
+  }
+
+  /** Check a promo code before checkout so the price shown is the price paid. */
+  @Post('promo/check')
+  async checkPromo(@Body() body: { code?: string; productId?: string }) {
+    const code = body?.code?.trim();
+    const productId = body?.productId?.trim();
+    if (!code || !productId) throw new BadRequestException('code and productId required');
+    return this.store.previewPromo(code, productId);
   }
 
   /** Buy click → Stripe Checkout URL (TZ-1 §4.1). */
   @Post('checkout')
   @UseGuards(SessionGuard, CustomerGuard)
-  checkout(@Req() req: Request, @Body() body: { productId?: string; templateId?: string }) {
+  checkout(
+    @Req() req: Request,
+    @Body() body: { productId?: string; templateId?: string; promoCode?: string },
+  ) {
     const user = (req as Request & { user: SessionUser }).user;
     const key = body?.productId?.trim() || body?.templateId?.trim();
     if (!key) throw new BadRequestException('productId required');
-    return this.store.checkout(user.id, key);
+    return this.store.checkout(user.id, key, body?.promoCode);
   }
 
   @Get('my-purchases')

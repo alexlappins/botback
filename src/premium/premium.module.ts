@@ -5,6 +5,8 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { StoreModule } from '../store/store.module';
 import { AdminSubscriptionsController } from './admin-subscriptions.controller';
 import { GuildSubscription } from './entities/guild-subscription.entity';
+import { DevPanelModule } from '../dev-panel/dev-panel.module';
+import { PremiumPayment } from './entities/premium-payment.entity';
 import { SubscriptionAuditLog } from './entities/subscription-audit-log.entity';
 import { PremiumController } from './premium.controller';
 import { PremiumService } from './premium.service';
@@ -22,8 +24,10 @@ import { StripeWebhookController } from './stripe-webhook.controller';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([GuildSubscription, SubscriptionAuditLog]),
+    TypeOrmModule.forFeature([GuildSubscription, SubscriptionAuditLog, PremiumPayment]),
     forwardRef(() => DashboardModule),
+    // Business events for the dev dashboard feed (stage 2).
+    forwardRef(() => DevPanelModule),
     // Shop checkout sessions share the Stripe account/webhook with premium —
     // the webhook controller routes shop events into StoreService (TZ-1 §4.2).
     forwardRef(() => StoreModule),

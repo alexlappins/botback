@@ -26,8 +26,11 @@ import { PersonalizationModule } from './personalization/personalization.module'
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { SecurityModule } from './security/security.module';
 
+import { DevPanelModule } from './dev-panel/dev-panel.module';
+
 @Module({
   imports: [
+    DevPanelModule,
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({

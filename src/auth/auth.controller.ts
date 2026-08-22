@@ -1,14 +1,21 @@
 import { Controller, Get, Req, Res, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
+import { InjectRepository } from '@nestjs/typeorm';
 import type { Request, Response } from 'express';
+import { Repository } from 'typeorm';
+import { BlockedUser } from '../dev-panel/entities/block.entities';
 import { DiscordAuthGuard } from './discord-auth.guard';
 import { SessionGuard } from './session.guard';
 import type { SessionUser } from './session.serializer';
 
 @Controller('api/auth')
 export class AuthController {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @InjectRepository(BlockedUser)
+    private readonly blockedRepo: Repository<BlockedUser>,
+  ) {}
 
   @Get('discord')
   @UseGuards(DiscordAuthGuard)
@@ -19,9 +26,20 @@ export class AuthController {
 
   @Get('callback')
   @UseGuards(AuthGuard('discord'))
-  discordCallback(@Req() req: Request, @Res() res: Response) {
+  async discordCallback(@Req() req: Request, @Res() res: Response) {
     const frontendUrl = this.config.get<string>('FRONTEND_URL', 'http://localhost:5173');
     const session = req.session as { save: (cb: (err?: Error) => void) => void };
+
+    // Blacklist gate (dev panel stage 3): a blocked account never gets a
+    // dashboard session. Checked here rather than on every request so the
+    // hot path stays free of an extra query.
+    const candidate = req.user as SessionUser | undefined;
+    if (candidate?.id) {
+      const blocked = await this.blockedRepo.findOne({ where: { userId: candidate.id } });
+      if (blocked) {
+        return res.redirect(`${frontendUrl}/?error=account_blocked`);
+      }
+    }
     // After OAuth: send admins straight to template management, regular
     // users straight to message templates (the shop is hidden until launch,
     // so landing on the public root would just show the marketing page).

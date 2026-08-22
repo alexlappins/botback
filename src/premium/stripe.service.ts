@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Client } from 'discord.js';
 import Stripe from 'stripe';
+import { Repository } from 'typeorm';
 
+import { BotEventsService } from '../dev-panel/bot-events.service';
+import { PremiumPayment } from './entities/premium-payment.entity';
 import { PremiumService } from './premium.service';
 
 /**
@@ -30,6 +35,10 @@ export class StripeService {
   constructor(
     private readonly config: ConfigService,
     private readonly premium: PremiumService,
+    @InjectRepository(PremiumPayment)
+    private readonly paymentRepo: Repository<PremiumPayment>,
+    @Inject(Client) private readonly discord: Client,
+    private readonly botEvents: BotEventsService,
   ) {
     const key = this.config.get<string>('STRIPE_SECRET_KEY');
     this.stripe = key ? new Stripe(key) : null;
@@ -115,14 +124,20 @@ export class StripeService {
     currency: string;
     coverImageUrl?: string | null;
     userId: string;
+    /** Applied discount in CENTS; price already excludes it. */
+    promoCode?: string | null;
+    discount?: number | null;
   }): Promise<string> {
     if (!this.stripe) throw new BadRequestException('Payments are not configured on this bot');
     const frontend = this.config.get<string>('FRONTEND_URL', 'http://localhost:5173');
-    const metadata = {
+    const metadata: Record<string, string> = {
       type: 'shop_product',
       product_id: input.productId,
       template_id: input.templateId,
       discord_user_id: input.userId,
+      // Carried through the webhook so the purchase row records what was used.
+      ...(input.promoCode ? { promo_code: input.promoCode } : {}),
+      ...(input.discount ? { discount: String(input.discount) } : {}),
     };
     const session = await this.stripe.checkout.sessions.create({
       mode: 'payment',
@@ -133,7 +148,7 @@ export class StripeService {
             currency: input.currency.toLowerCase(),
             unit_amount: Math.round(input.price), // already cents
             product_data: {
-              name: input.name,
+              name: input.promoCode ? `${input.name} (${input.promoCode})` : input.name,
               ...(input.coverImageUrl ? { images: [input.coverImageUrl] } : {}),
             },
           },
@@ -199,6 +214,20 @@ export class StripeService {
           externalId: sub.id,
           currentPeriodEnd: this.periodEndOf(sub),
         });
+        // Ledger row for the admin Sales view. invoice.paid also fires for the
+        // very first payment, so recording only here counts each sale once.
+        await this.recordPayment(guildId, invoice, this.periodEndOf(sub));
+        void this.botEvents.record({
+          kind: 'premium_purchase',
+          guildId,
+          guildName: this.discord.guilds.cache.get(guildId)?.name ?? null,
+          amount: invoice.amount_paid ?? 0,
+          currency: (invoice.currency ?? 'usd').toUpperCase(),
+          meta: {
+            plan: 'premium',
+            renewal: invoice.billing_reason !== 'subscription_create',
+          },
+        });
         this.logger.log(`Premium renewed for guild ${guildId} until ${this.periodEndOf(sub)?.toISOString()}`);
         return;
       }
@@ -226,12 +255,116 @@ export class StripeService {
           externalId: sub.id,
         });
         this.logger.log(`Premium canceled for guild ${guildId}`);
+        void this.botEvents.record({
+          kind: 'premium_cancel',
+          guildId,
+          guildName: this.discord.guilds.cache.get(guildId)?.name ?? null,
+          meta: { reason: sub.cancellation_details?.reason ?? null },
+        });
+        return;
+      }
+      case 'invoice.payment_failed': {
+        const invoice = event.data.object;
+        const subId = this.subscriptionIdFromInvoice(invoice);
+        if (!subId) return;
+        const sub = await this.stripe!.subscriptions.retrieve(subId).catch(() => null);
+        const guildId = sub?.metadata?.guildId;
+        if (!guildId) return;
+        // Premium is NOT revoked here — Stripe retries, and the period end
+        // already bounds access. The dashboard just has to surface it.
+        this.logger.warn(`Payment failed for guild ${guildId} (invoice ${invoice.id})`);
+        void this.botEvents.record({
+          kind: 'payment_failed',
+          guildId,
+          guildName: this.discord.guilds.cache.get(guildId)?.name ?? null,
+          amount: invoice.amount_due ?? 0,
+          currency: (invoice.currency ?? 'usd').toUpperCase(),
+          meta: { attempt: invoice.attempt_count ?? null, status: sub?.status ?? null },
+        });
         return;
       }
       default:
         // Unhandled event types are fine — we only subscribed to what we need.
         return;
     }
+  }
+
+  /**
+   * Append a premium payment. Keyed by Stripe invoice id — a redelivered
+   * webhook hits the unique index and is silently ignored.
+   */
+  private async recordPayment(
+    guildId: string,
+    invoice: Stripe.Invoice,
+    periodEnd: Date | null,
+  ): Promise<void> {
+    try {
+      const existing = await this.paymentRepo.findOne({ where: { externalId: invoice.id } });
+      if (existing) return;
+      await this.paymentRepo.save(
+        this.paymentRepo.create({
+          guildId,
+          guildName: this.discord.guilds.cache.get(guildId)?.name ?? null,
+          provider: 'stripe',
+          externalId: invoice.id ?? null,
+          amount: invoice.amount_paid ?? 0,
+          currency: (invoice.currency ?? 'usd').toUpperCase(),
+          periodEnd,
+          // billing_reason tells a first purchase apart from a renewal.
+          kind: invoice.billing_reason === 'subscription_create' ? 'checkout' : 'renewal',
+        }),
+      );
+    } catch (e) {
+      // Never let bookkeeping break the webhook — premium is already granted.
+      this.logger.warn(`premium payment not recorded for ${guildId}: ${(e as Error).message}`);
+    }
+  }
+
+  // ── Reconciliation helpers (dev panel stage 3) ────────
+
+  /** Raw Stripe state for one subscription, or null when it is gone. */
+  async getSubscription(subscriptionId: string): Promise<Stripe.Subscription | null> {
+    if (!this.stripe) return null;
+    return this.stripe.subscriptions.retrieve(subscriptionId).catch(() => null);
+  }
+
+  /**
+   * Every subscription Stripe knows about. Used to find guilds that PAID but
+   * have no active row locally — the failure mode that costs us customers.
+   */
+  async listAllSubscriptions(limit = 100): Promise<Stripe.Subscription[]> {
+    if (!this.stripe) return [];
+    const out: Stripe.Subscription[] = [];
+    let startingAfter: string | undefined;
+    // Cap the walk: an admin screen must not hang on a huge account.
+    for (let page = 0; page < 10; page += 1) {
+      const res = await this.stripe.subscriptions.list({
+        limit: Math.min(limit, 100),
+        status: 'all',
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      out.push(...res.data);
+      if (!res.has_more || !res.data.length) break;
+      startingAfter = res.data[res.data.length - 1].id;
+    }
+    return out;
+  }
+
+  /** Refund the latest paid invoice of a subscription (support gesture). */
+  async refundLatestInvoice(subscriptionId: string): Promise<{ refunded: number; currency: string }> {
+    if (!this.stripe) throw new BadRequestException('Payments are not configured');
+    const invoices = await this.stripe.invoices.list({ subscription: subscriptionId, limit: 1 });
+    const invoice = invoices.data[0];
+    const paymentIntent = (invoice as unknown as { payment_intent?: string | { id: string } })
+      ?.payment_intent;
+    const intentId = typeof paymentIntent === 'string' ? paymentIntent : paymentIntent?.id;
+    if (!invoice || !intentId) throw new BadRequestException('No refundable invoice found');
+    const refund = await this.stripe.refunds.create({ payment_intent: intentId });
+    return { refunded: refund.amount ?? 0, currency: (refund.currency ?? 'usd').toUpperCase() };
+  }
+
+  periodEndOfSubscription(sub: Stripe.Subscription): Date | null {
+    return this.periodEndOf(sub);
   }
 
   // ── Internals ─────────────────────────────────────────

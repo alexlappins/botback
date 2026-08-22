@@ -4,6 +4,7 @@ import type Stripe from 'stripe';
 
 import { StoreService } from '../store/store.service';
 import { StripeService } from './stripe.service';
+import { IntegrationLogsService } from '../dev-panel/logs/integration-logs.service';
 
 /**
  * Stripe webhook receiver. Signature verification REQUIRES the raw request
@@ -19,6 +20,7 @@ export class StripeWebhookController {
   private readonly logger = new Logger(StripeWebhookController.name);
 
   constructor(
+    private readonly integrationLogs: IntegrationLogsService,
     private readonly stripe: StripeService,
     private readonly store: StoreService,
   ) {}
@@ -39,6 +41,14 @@ export class StripeWebhookController {
       throw new BadRequestException('Invalid signature');
     }
 
+    // Every delivery is recorded before processing, so a failed handler can be
+    // replayed from the panel instead of asking Stripe to resend (stage 6).
+    const logId = await this.integrationLogs.recordStripe(
+      event.id,
+      event.type,
+      event as unknown as Record<string, unknown>,
+    );
+
     try {
       // One Stripe account, two flows (TZ-1 §4.2): shop purchases are
       // mode:payment sessions tagged metadata.type=shop_product; everything
@@ -51,9 +61,11 @@ export class StripeWebhookController {
       } else {
         await this.stripe.handleEvent(event);
       }
+      await this.integrationLogs.markStripe(logId, 'processed');
     } catch (e) {
       // Log loudly but ack — handlers are idempotent and a retry storm helps no one.
       this.logger.error(`Stripe event ${event.type} (${event.id}) failed: ${(e as Error).message}`);
+      await this.integrationLogs.markStripe(logId, 'failed', (e as Error).message);
     }
     return { received: true };
   }

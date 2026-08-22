@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { BlockedUser } from '../dev-panel/entities/block.entities';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
@@ -10,7 +13,7 @@ import { SessionSerializer } from './session.serializer';
 import { SessionGuard } from './session.guard';
 
 @Module({
-  imports: [
+  imports: [TypeOrmModule.forFeature([BlockedUser]), 
     PassportModule.register({ defaultStrategy: 'discord', session: true }),
     ConfigModule,
   ],

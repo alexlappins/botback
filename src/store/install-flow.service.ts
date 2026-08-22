@@ -10,6 +10,7 @@ import { ServerTemplate } from '../server-templates/entities/server-template.ent
 import { PendingInstall } from './entities/pending-install.entity';
 import { Purchase } from './entities/purchase.entity';
 import { StoreTemplate } from './entities/store-template.entity';
+import { BotEventsService } from '../dev-panel/bot-events.service';
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000; // §3: pending lives 24h
 
@@ -26,6 +27,7 @@ export class InstallFlowService {
   private readonly logger = new Logger(InstallFlowService.name);
 
   constructor(
+    private readonly botEvents: BotEventsService,
     @InjectRepository(PendingInstall)
     private readonly pendingRepo: Repository<PendingInstall>,
     @InjectRepository(Purchase)
@@ -200,6 +202,13 @@ export class InstallFlowService {
       await this.pendingRepo.update({ id: pendingId }, { progress: 'finishing' });
       purchase.deployedGuildId = pending.guildId;
       purchase.deployedAt = new Date();
+      void this.botEvents.record({
+        kind: 'template_deployed',
+        guildId: pending.guildId,
+        guildName: this.client.guilds.cache.get(pending.guildId)?.name ?? null,
+        userId: purchase.userId,
+        meta: { purchaseId: purchase.id, templateId: purchase.templateId },
+      });
       await this.purchaseRepo.save(purchase);
       pending.status = 'completed';
       pending.progress = 'done';

@@ -5,6 +5,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import session from 'express-session';
+import { DbLoggerService } from './dev-panel/logs/db-logger.service';
 
 async function bootstrap() {
   const uploadsPath = join(process.cwd(), 'uploads');
@@ -16,7 +17,11 @@ async function bootstrap() {
   // bodyParser is also disabled below so we don't double-parse on other routes.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
+    // Buffer startup logs so nothing is lost before the DB logger is attached.
+    bufferLogs: true,
   });
+  // Every Logger call now also lands in system_logs (dev panel stage 6).
+  app.useLogger(app.get(DbLoggerService));
   // Behind nginx/caddy: trust X-Forwarded-* so req.protocol/host reflect the
   // real public https origin (upload URLs, secure cookies).
   app.set('trust proxy', 1);

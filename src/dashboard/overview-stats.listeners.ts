@@ -33,6 +33,8 @@ export class OverviewStatsListeners {
   /** `guildId:channelId` → reaction timestamps inside the rolling window. */
   private readonly spikeWindow = new Map<string, number[]>();
   private readonly spikeCooldown = new Map<string, number>();
+  /** Sweep counter: both maps gain a key per channel and would grow forever. */
+  private spikeCalls = 0;
 
   private today(): string {
     return new Date().toISOString().slice(0, 10);
@@ -83,6 +85,7 @@ export class OverviewStatsListeners {
   private async trackSpike(guildId: string, channelId: string) {
     const key = `${guildId}:${channelId}`;
     const now = Date.now();
+    if (++this.spikeCalls % 500 === 0) this.sweepSpikeMaps(now);
 
     const hits = (this.spikeWindow.get(key) ?? []).filter((t) => now - t < SPIKE_WINDOW_MS);
     hits.push(now);
@@ -106,5 +109,17 @@ export class OverviewStatsListeners {
       }),
     );
     this.spikeWindow.set(key, []);
+  }
+
+  /** Drop channels that went quiet, so the maps track live activity only. */
+  private sweepSpikeMaps(now: number): void {
+    for (const [key, hits] of this.spikeWindow) {
+      if (!hits.length || now - hits[hits.length - 1] > SPIKE_WINDOW_MS) {
+        this.spikeWindow.delete(key);
+      }
+    }
+    for (const [key, firedAt] of this.spikeCooldown) {
+      if (now - firedAt > SPIKE_COOLDOWN_MS) this.spikeCooldown.delete(key);
+    }
   }
 }
