@@ -988,6 +988,8 @@ export class TemplateInstallService {
             imageEnabled: !!tv.imageEnabled,
             imageSendMode: tv.imageSendMode,
             backgroundImageUrl: tv.backgroundImageUrl,
+            // One URL from our storage — never re-uploaded per server (ТЗ №2).
+            attachmentUrl: tv.attachmentUrl ?? null,
             backgroundFill: tv.backgroundFill,
             avatarConfig: tv.avatarConfig,
             usernameConfig: tv.usernameConfig,
@@ -1024,6 +1026,8 @@ export class TemplateInstallService {
             imageEnabled: !!tv.imageEnabled,
             imageSendMode: tv.imageSendMode,
             backgroundImageUrl: tv.backgroundImageUrl,
+            // One URL from our storage — never re-uploaded per server (ТЗ №2).
+            attachmentUrl: tv.attachmentUrl ?? null,
             backgroundFill: tv.backgroundFill,
             avatarConfig: tv.avatarConfig,
             usernameConfig: tv.usernameConfig,

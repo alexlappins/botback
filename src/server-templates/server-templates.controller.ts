@@ -31,6 +31,7 @@ import { TemplateWelcomeVariant } from './entities/template-welcome-variant.enti
 import { TemplateGoodbyeVariant } from './entities/template-goodbye-variant.entity';
 import type { WelcomeVariantRole } from '../welcome/entities/welcome-template.entity';
 import { NoCacheInterceptor } from './no-cache.interceptor';
+import { sanitizeAttachmentUrl } from '../welcome/welcome.service';
 
 const LOG_TYPES: (keyof LogChannelsConfig)[] = ['joinLeave', 'messages', 'moderation', 'channel', 'banKick'];
 
@@ -770,6 +771,7 @@ interface TemplateVariantBody {
   imageEnabled?: boolean;
   imageSendMode?: 'with_text' | 'before_text' | 'image_only';
   backgroundImageUrl?: string | null;
+  attachmentUrl?: string | null;
   backgroundFill?: string | null;
   avatarConfig?: Record<string, unknown> | null;
   usernameConfig?: Record<string, unknown> | null;
@@ -787,6 +789,10 @@ function mergeImageFields(body: Partial<TemplateVariantBody>): Partial<TemplateV
   }
   if (body.backgroundImageUrl !== undefined) {
     out.backgroundImageUrl = body.backgroundImageUrl?.toString().trim() || null;
+  }
+  if (body.attachmentUrl !== undefined) {
+    // Same rules as the user dashboard so a template transfers 1:1.
+    out.attachmentUrl = sanitizeAttachmentUrl(body.attachmentUrl);
   }
   if (body.backgroundFill !== undefined) out.backgroundFill = body.backgroundFill ?? null;
   if (body.avatarConfig !== undefined) out.avatarConfig = body.avatarConfig ?? null;

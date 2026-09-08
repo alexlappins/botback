@@ -290,11 +290,13 @@ export class OverviewService {
       qb.andWhere('e.created_at >= :since', { since: monthStart });
     }
 
-    return qb
+    const rows = await qb
       .groupBy('e.emoji_key')
       .orderBy('COUNT(*)', 'DESC')
       .limit(3)
       .getRawMany<{ key: string; name: string; display: string; isCustom: boolean; count: number }>();
+    // Animated custom emojis are stored as <a:name:id>; the CDN needs .gif for them.
+    return rows.map((r) => ({ ...r, animated: r.isCustom && r.display.startsWith('<a:') }));
   }
 
   // ── §4.2.2 Top active members ───────────────────────────

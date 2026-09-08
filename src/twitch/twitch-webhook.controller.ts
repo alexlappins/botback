@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Header,
   Headers,
   HttpCode,
   HttpStatus,
@@ -53,6 +54,9 @@ export class TwitchWebhookController {
 
   @Post()
   @HttpCode(HttpStatus.OK)
+  // Twitch compares the challenge body byte-for-byte and documents text/plain;
+  // Nest would otherwise label a returned string as text/html.
+  @Header('Content-Type', 'text/plain')
   async handle(
     @Headers('twitch-eventsub-message-id') messageId: string | undefined,
     @Headers('twitch-eventsub-message-timestamp') timestamp: string | undefined,
@@ -128,6 +132,10 @@ export class TwitchWebhookController {
       // isolated inside the dispatcher; errors are logged, never re-thrown
       // (a retry would be dropped by the dedup ring anyway).
       const subType = payload.subscription?.type ?? 'unknown';
+      // Visible in the Logs tab: answers "does Twitch reach us at all?".
+      this.logger.log(
+        `EventSub ${subType} for broadcaster ${String(payload.event?.broadcaster_user_login ?? payload.event?.broadcaster_user_id ?? '?')}`,
+      );
       await this.dispatcher.dispatch(
         subType,
         payload.event ?? {},

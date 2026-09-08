@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { WelcomeConfig } from './entities/welcome-config.entity';
@@ -24,6 +24,8 @@ export interface VariantImageFields {
   imageEnabled?: boolean;
   imageSendMode?: ImageSendMode;
   backgroundImageUrl?: string | null;
+  /** Plain attached image/GIF URL (ТЗ №2). */
+  attachmentUrl?: string | null;
   backgroundFill?: string | null;
   avatarConfig?: AvatarConfig | null;
   usernameConfig?: UsernameConfig | null;
@@ -296,11 +298,28 @@ function applyImageFieldsToPayload(v: VariantImageFields): Partial<VariantImageF
         ? v.imageSendMode
         : 'with_text',
     backgroundImageUrl: v.backgroundImageUrl?.toString().trim() || null,
+    attachmentUrl: sanitizeAttachmentUrl(v.attachmentUrl ?? null),
     backgroundFill: sanitizeColor(v.backgroundFill ?? null),
     avatarConfig: v.avatarConfig ? sanitizeAvatar(v.avatarConfig) : null,
     usernameConfig: v.usernameConfig ? sanitizeUsername(v.usernameConfig) : null,
     imageTextConfig: v.imageTextConfig ? sanitizeText(v.imageTextConfig) : null,
   };
+}
+
+/**
+ * Server-side validation for the welcome image (ТЗ №2): http(s) only and one
+ * of the formats Discord renders. Size is enforced at upload time.
+ */
+export function sanitizeAttachmentUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (!/^https?:\/\//i.test(v)) throw new BadRequestException('Welcome image must be an http(s) URL');
+  const path = v.split('?')[0].toLowerCase();
+  if (!/\.(png|jpe?g|webp|gif)$/.test(path) && !/\/api\/uploads\//.test(path)) {
+    throw new BadRequestException('Welcome image must be PNG, JPG, WebP or GIF');
+  }
+  return v.slice(0, 1024);
 }
 
 function sanitizeColor(raw: unknown): string | null {

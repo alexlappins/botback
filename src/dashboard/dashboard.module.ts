@@ -16,12 +16,15 @@ import { EmojiUsage, GuildMessageStat, InviteAttribution } from './entities/over
 import { OverviewController } from './overview.controller';
 import { OverviewService } from './overview.service';
 import { OverviewStatsListeners } from './overview-stats.listeners';
+import { BotUserActivity } from '../dev-panel/entities/bot-metrics.entities';
+import { PublicStatsController } from './public-stats.controller';
 
 @Module({
   imports: [
     forwardRef(() => LogsModule),
     ServerTemplatesModule,
     TypeOrmModule.forFeature([
+      BotUserActivity,
       UserTemplateAccess,
       GuildMessageStat,
       EmojiUsage,
@@ -34,7 +37,7 @@ import { OverviewStatsListeners } from './overview-stats.listeners';
       ServerSnapshot,
     ]),
   ],
-  controllers: [DashboardController, GuildsController, OverviewController],
+  controllers: [PublicStatsController, DashboardController, GuildsController, OverviewController],
   providers: [GuildsService, OverviewService, OverviewStatsListeners],
   exports: [GuildsService],
 })

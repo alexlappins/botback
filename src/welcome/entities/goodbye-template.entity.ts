@@ -43,6 +43,14 @@ export class GoodbyeTemplate {
   @Column({ name: 'image_send_mode', type: 'varchar', length: 16, default: 'with_text' })
   imageSendMode: 'with_text' | 'before_text' | 'image_only';
 
+  /**
+   * Plain image/GIF attached to the message as a file (ТЗ №2 — welcome image).
+   * Separate from the canvas card above: a GIF here animates, because it is
+   * sent as-is instead of being rendered into a PNG frame.
+   */
+  @Column({ name: 'attachment_url', type: 'varchar', length: 1024, nullable: true })
+  attachmentUrl: string | null;
+
   @Column({ name: 'background_image_url', type: 'varchar', length: 1024, nullable: true })
   backgroundImageUrl: string | null;
 

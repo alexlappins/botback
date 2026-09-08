@@ -4,6 +4,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -52,6 +53,26 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
     } catch (e) {
       this.logger.error(`Twitch bootstrap reconcile failed: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * Twitch revokes a subscription after repeated delivery failures
+   * (notification_failures_exceeded) and never tells us again. Reconciling
+   * only at boot meant a revoked sub stayed dead until the next deploy — the
+   * classic "it just stopped working" (ТЗ №2). Hourly is cheap: one list call.
+   */
+  @Cron('15 * * * *')
+  async hourlyReconcile(): Promise<void> {
+    if (!this.tokens.isConfigured() || !this.webhookConfigured()) return;
+    await this.reconcile().catch((e) =>
+      this.logger.error(`Twitch hourly reconcile failed: ${(e as Error).message}`),
+    );
+  }
+
+  /** Drop and recreate both EventSub subs for one streamer (dashboard button). */
+  async resubscribe(stream: StreamSubscription): Promise<void> {
+    await this.removeSubscriptionsFor(stream.id);
+    await this.ensureSubscriptionsFor(stream);
   }
 
   /** Create stream.online + stream.offline subs for a new DB row. */

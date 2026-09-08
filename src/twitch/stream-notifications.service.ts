@@ -211,6 +211,43 @@ export class StreamNotificationsService {
       .catch(() => null);
   }
 
+  /**
+   * Fire the real notification path for one row with the streamer's current
+   * (or a synthetic) stream. Proves the Discord half end-to-end: channel,
+   * permissions, personalization, format — independent of Twitch delivery.
+   */
+  async sendTest(sub: StreamSubscription): Promise<{ ok: true; live: boolean }> {
+    const [stream] = await this.helix.getStreamsByUserIds([sub.platformUserId]).catch(() => []);
+    const [user] = await this.helix.getUsersByLogin([sub.platformUsername.toLowerCase()]).catch(() => []);
+    const event: StreamOnlineEvent = {
+      broadcasterUserId: sub.platformUserId,
+      broadcasterUserLogin: sub.platformUsername.toLowerCase(),
+      broadcasterUserName: sub.platformUsername,
+      streamId: `test-${Date.now()}`,
+      streamType: 'live',
+      startedAt: stream?.started_at ?? new Date().toISOString(),
+    };
+    // Rethrow so the dashboard shows the exact failure instead of a green tick.
+    await this.sendNotification(
+      sub,
+      event,
+      stream ??
+        ({
+          id: event.streamId,
+          user_id: sub.platformUserId,
+          user_login: event.broadcasterUserLogin,
+          user_name: sub.platformUsername,
+          game_name: 'Test stream',
+          title: '🧪 Test notification — this is how a live alert will look',
+          viewer_count: 0,
+          started_at: event.startedAt,
+          thumbnail_url: '',
+        } as unknown as TwitchStream),
+      user ?? null,
+    );
+    return { ok: true, live: Boolean(stream) };
+  }
+
   // ── Embed render + send ──────────────────────────────────
 
   private async sendNotification(

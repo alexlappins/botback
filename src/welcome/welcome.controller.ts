@@ -148,6 +148,10 @@ export class WelcomeController {
       });
       if (buf) files.push(new AttachmentBuilder(buf, { name: 'welcome.png' }));
     }
+    if (variant.attachmentUrl) {
+      const ext = /\.(gif|png|jpe?g|webp)$/i.exec(variant.attachmentUrl.split('?')[0])?.[1]?.toLowerCase() ?? 'png';
+      files.push(new AttachmentBuilder(variant.attachmentUrl, { name: `welcome.${ext}` }));
+    }
     const messageContent = pickContentByMode(variant.imageSendMode, resolved, files.length > 0);
 
     if (cfg.sendMode === 'dm') {

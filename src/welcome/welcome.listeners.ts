@@ -65,6 +65,8 @@ export class WelcomeListeners {
         );
         if (buf) files.push(new AttachmentBuilder(buf, { name: 'welcome.png' }));
       }
+      const plain = attachmentFor(variant.attachmentUrl);
+      if (plain) files.push(plain);
       const messageContent = pickContentByMode(variant.imageSendMode, resolved, files.length > 0);
       if (!messageContent && !files.length && !components.length) return;
 
@@ -134,6 +136,8 @@ export class WelcomeListeners {
         });
         if (buf) files.push(new AttachmentBuilder(buf, { name: 'goodbye.png' }));
       }
+      const plainGoodbye = attachmentFor(variant.attachmentUrl);
+      if (plainGoodbye) files.push(plainGoodbye);
       const messageContent = pickContentByMode(variant.imageSendMode, resolved, files.length > 0);
       if (!messageContent && !files.length) return;
       await this.personalization
@@ -187,3 +191,13 @@ function pickContentByMode(
 }
 
 export type { WelcomeTemplate, GoodbyeTemplate };
+
+/**
+ * Plain welcome image (ТЗ №2): attached as a file, keeping the original
+ * extension so a GIF stays animated. Inside embed.image Discord would freeze it.
+ */
+function attachmentFor(url: string | null | undefined): AttachmentBuilder | null {
+  if (!url) return null;
+  const ext = /\.(gif|png|jpe?g|webp)$/i.exec(url.split('?')[0])?.[1]?.toLowerCase() ?? 'png';
+  return new AttachmentBuilder(url, { name: `welcome.${ext}` });
+}

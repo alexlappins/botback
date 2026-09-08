@@ -13,6 +13,8 @@ const UPLOAD_SUBDIR = 'uploads';
 // 20 MB — animated GIF covers for shop products are heavy (shop TZ §2).
 // NOTE: nginx client_max_body_size must be >= this or uploads 413 at the proxy.
 const MAX_BYTES = 20 * 1024 * 1024;
+/** Welcome images ride as Discord attachments — 8 MB on unboosted servers (ТЗ №2). */
+const PURPOSE_LIMITS: Record<string, number> = { welcome: 8 * 1024 * 1024 };
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp']);
 
 function uploadsDir(): string {
@@ -46,6 +48,18 @@ export class UploadController {
         /* ignore */
       }
       throw new BadRequestException('Only images are allowed: PNG, JPEG, GIF, WebP');
+    }
+    // Multer's limit is global; tighter per-purpose caps are checked here so the
+    // rule lives server-side, not only in the picker.
+    const purpose = String((req.query as Record<string, unknown>).purpose ?? '');
+    const cap = PURPOSE_LIMITS[purpose];
+    if (cap && file.size > cap) {
+      try {
+        unlinkSync(file.path);
+      } catch {
+        /* ignore */
+      }
+      throw new BadRequestException(`Image is larger than ${Math.round(cap / 1024 / 1024)} MB`);
     }
 
     // The returned URL must be reachable by BOTH the admin's browser (preview)

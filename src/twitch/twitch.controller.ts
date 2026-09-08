@@ -25,6 +25,7 @@ import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
 import { PlatformEventSubscription } from './entities/platform-event-subscription.entity';
 import { StreamSubscription, type EmbedConfig } from './entities/stream-subscription.entity';
+import { StreamNotificationsService } from './stream-notifications.service';
 import { TwitchAdminService } from './twitch-admin.service';
 import { TwitchHelixService } from './twitch-helix.service';
 import { TwitchSubscriptionManagerService } from './twitch-subscription-manager.service';
@@ -52,6 +53,7 @@ export class TwitchController {
     private readonly streamRepo: Repository<StreamSubscription>,
     @InjectRepository(PlatformEventSubscription)
     private readonly platformSubRepo: Repository<PlatformEventSubscription>,
+    private readonly notifications: StreamNotificationsService,
   ) {}
 
   private async ensureAccess(guildId: string, req: Request): Promise<void> {
@@ -213,6 +215,46 @@ export class TwitchController {
    * Hit it after adding a channel + expecting a notification — it tells you in
    * one read whether the bot, Twitch, or Discord permissions is the broken link.
    */
+  /** Send a test notification through the real path (ТЗ №2 — debugging aid). */
+  @Post(':subId/test')
+  async testNotification(
+    @Param('guildId') guildId: string,
+    @Param('subId') subId: string,
+    @Req() req: Request,
+  ) {
+    await this.ensureAccess(guildId, req);
+    const row = await this.streamRepo.findOne({ where: { id: subId, guildId } });
+    if (!row) throw new NotFoundException('Subscription not found');
+    try {
+      return await this.notifications.sendTest(row);
+    } catch (e) {
+      throw new BadRequestException(`Test failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Recreate EventSub subs for one streamer without a bot restart. */
+  @Post(':subId/resubscribe')
+  async resubscribe(
+    @Param('guildId') guildId: string,
+    @Param('subId') subId: string,
+    @Req() req: Request,
+  ) {
+    await this.ensureAccess(guildId, req);
+    const row = await this.streamRepo.findOne({ where: { id: subId, guildId } });
+    if (!row) throw new NotFoundException('Subscription not found');
+    if (!this.subs.webhookConfigured()) {
+      throw new BadRequestException(
+        'TWITCH_WEBHOOK_CALLBACK_URL / TWITCH_WEBHOOK_SECRET are not set on the bot',
+      );
+    }
+    try {
+      await this.subs.resubscribe(row);
+      return { ok: true };
+    } catch (e) {
+      throw new BadRequestException(`Resubscribe failed: ${(e as Error).message}`);
+    }
+  }
+
   @Get('diagnostics')
   async diagnostics(@Param('guildId') guildId: string, @Req() req: Request) {
     await this.ensureAccess(guildId, req);
