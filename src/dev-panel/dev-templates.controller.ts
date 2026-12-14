@@ -113,6 +113,27 @@ export class DevTemplatesController {
     return this.validation.validate(template);
   }
 
+  /** Whole template as one JSON file. */
+  @Get(':id/export')
+  @Header('Cache-Control', 'no-store')
+  exportOne(@Param('id') id: string) {
+    return this.versions.exportPlain(id);
+  }
+
+  /** Create a new template from an exported JSON file. Existing templates are never changed. */
+  @Post('import')
+  @RequireCapability('write')
+  async importOne(@Req() req: DevRequest, @Body() body: unknown) {
+    const created = await this.versions.importPlain(body);
+    await this.audit.record(req, {
+      action: 'template.import',
+      objectType: 'template',
+      objectId: created.id,
+      after: { name: created.name },
+    });
+    return { id: created.id, name: created.name };
+  }
+
   @Post(':id/duplicate')
   @RequireCapability('write')
   async duplicate(@Req() req: DevRequest, @Param('id') id: string, @Body() body: { name?: string }) {

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 
@@ -21,6 +21,27 @@ const CHILDREN: { key: string; table: string }[] = [
 ];
 
 const RELATIONS = Object.fromEntries(CHILDREN.map((c) => [c.key, true]));
+
+/**
+ * Leveling config of a template lives in its own tables (no ORM relation on
+ * ServerTemplate), so export/import carries it under these extra keys.
+ */
+const LEVELING_LISTS: { key: string; table: string }[] = [
+  { key: 'levelingTiers', table: 'template_tiers' },
+  { key: 'levelingRoleRewards', table: 'template_role_rewards' },
+  { key: 'levelingNoXpChannels', table: 'template_no_xp_channels' },
+  { key: 'levelingNoXpRoles', table: 'template_no_xp_roles' },
+];
+const LEVELING_SETTINGS = { key: 'levelingSettings', table: 'template_leveling_settings' };
+const NON_SCALAR_KEYS = new Set([
+  ...CHILDREN.map((c) => c.key),
+  ...LEVELING_LISTS.map((c) => c.key),
+  LEVELING_SETTINGS.key,
+  'id',
+  'createdAt',
+  'updatedAt',
+  'format',
+]);
 
 @Injectable()
 export class TemplateVersionsService {
@@ -136,6 +157,92 @@ export class TemplateVersionsService {
   }
 
   /** Deep clone into a brand-new template (ТЗ: дублирование одной кнопкой). */
+  /** Whole template as one plain JSON object (same shape `importPlain` accepts). */
+  async exportPlain(templateId: string): Promise<Record<string, unknown>> {
+    const full = await this.loadFull(templateId);
+    const plain = JSON.parse(JSON.stringify(full)) as Record<string, unknown>;
+    for (const list of LEVELING_LISTS) {
+      const meta = this.dataSource.entityMetadatas.find((m) => m.tableName === list.table);
+      plain[list.key] = meta
+        ? await this.dataSource.getRepository(meta.target as never).find({ where: { templateId } as never })
+        : [];
+    }
+    const settingsMeta = this.dataSource.entityMetadatas.find(
+      (m) => m.tableName === LEVELING_SETTINGS.table,
+    );
+    plain[LEVELING_SETTINGS.key] = settingsMeta
+      ? await this.dataSource
+          .getRepository(settingsMeta.target as never)
+          .findOne({ where: { templateId } as never })
+      : null;
+    plain.format = 'levelup-template/1';
+    return JSON.parse(JSON.stringify(plain)) as Record<string, unknown>;
+  }
+
+  /**
+   * Create a NEW template from a plain JSON object (see `exportPlain`). Runs in
+   * one transaction: either the whole template appears, or nothing does. Never
+   * touches existing templates; ids in the input are ignored.
+   */
+  async importPlain(input: unknown): Promise<ServerTemplate> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('Template file must be a JSON object');
+    }
+    const plain = input as Record<string, unknown>;
+    const name = typeof plain.name === 'string' ? plain.name.trim() : '';
+    if (!name) throw new BadRequestException('Template file has no "name"');
+
+    const scalars: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(plain)) {
+      if (NON_SCALAR_KEYS.has(key)) continue;
+      if (value !== null && typeof value === 'object') continue;
+      scalars[key] = value;
+    }
+    scalars.name = name;
+
+    const rowsOf = (key: string): Record<string, unknown>[] => {
+      const v = plain[key];
+      if (v === undefined || v === null) return [];
+      if (!Array.isArray(v)) throw new BadRequestException(`"${key}" must be a list`);
+      return v.filter((r) => r && typeof r === 'object') as Record<string, unknown>[];
+    };
+
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(ServerTemplate);
+      const created = await repo.save(repo.create(scalars as never));
+      const newId = (created as unknown as ServerTemplate).id;
+
+      for (const child of [...CHILDREN, ...LEVELING_LISTS]) {
+        const rows = rowsOf(child.key);
+        if (!rows.length) continue;
+        const meta = this.dataSource.entityMetadatas.find((m) => m.tableName === child.table);
+        if (!meta) continue;
+        const copies = rows.map((r) => {
+          const copy: Record<string, unknown> = { ...r, templateId: newId };
+          delete copy.id;
+          delete copy.createdAt;
+          delete copy.updatedAt;
+          return copy;
+        });
+        await manager.getRepository(meta.target as never).insert(copies as never);
+      }
+
+      const settings = plain[LEVELING_SETTINGS.key];
+      if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+        const meta = this.dataSource.entityMetadatas.find(
+          (m) => m.tableName === LEVELING_SETTINGS.table,
+        );
+        if (meta) {
+          const row: Record<string, unknown> = { ...(settings as Record<string, unknown>), templateId: newId };
+          delete row.createdAt;
+          delete row.updatedAt;
+          await manager.getRepository(meta.target as never).insert(row as never);
+        }
+      }
+      return created as unknown as ServerTemplate;
+    });
+  }
+
   async duplicate(templateId: string, newName?: string): Promise<ServerTemplate> {
     const full = await this.loadFull(templateId);
     const plain = JSON.parse(JSON.stringify(full)) as Record<string, unknown>;

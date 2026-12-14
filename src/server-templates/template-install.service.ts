@@ -628,6 +628,49 @@ export class TemplateInstallService {
         }
       }
 
+      // 3.15. Re-apply the template's own per-channel overwrites on top of the
+      // category sync above. 3.1 uses `.set()`, which would otherwise erase
+      // things like "read-only for members" or "staff can post" on channels
+      // that live inside a granted category. Merge by role id, never drop
+      // what the sync put there.
+      for (const ch of channels) {
+        if (!ch.permissionOverwrites?.length) continue;
+        const channelId = channelIdByName.get(ch.name);
+        const target = channelId ? guild.channels.cache.get(channelId) : undefined;
+        const po = (
+          target as unknown as {
+            permissionOverwrites?: {
+              cache: Map<string, { id: string; type: number; allow: { bitfield: bigint }; deny: { bitfield: bigint } }>;
+              set: (o: Array<{ id: string; type: number; allow: bigint; deny: bigint }>) => Promise<unknown>;
+            };
+          }
+        )?.permissionOverwrites;
+        if (!po?.set) continue;
+        try {
+          const merged = new Map<string, { id: string; type: number; allow: bigint; deny: bigint }>();
+          for (const o of po.cache.values()) {
+            merged.set(o.id, { id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield });
+          }
+          let touched = false;
+          for (const o of ch.permissionOverwrites) {
+            const roleId = roleIdByName.get(o.roleName) ?? guildRoleIdByName.get(o.roleName);
+            if (!roleId) continue;
+            merged.set(roleId, {
+              id: roleId,
+              type: 0,
+              allow: BigInt(o.allow || '0'),
+              deny: BigInt(o.deny || '0'),
+            });
+            touched = true;
+          }
+          if (touched) await po.set([...merged.values()]);
+        } catch (e) {
+          warnings.push(
+            `Failed to apply channel permissions on "#${ch.name}": ${(e as Error).message}`,
+          );
+        }
+      }
+
       // 3.2. Verification: скрыть выбранную категорию + её каналы от выбранной роли.
       // Используется когда верификационный канал должен исчезнуть после получения роли:
       //   @everyone — видит, верифицированный — НЕ видит.
