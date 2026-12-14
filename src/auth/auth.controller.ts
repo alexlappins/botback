@@ -1,10 +1,10 @@
 import { Controller, Get, Req, Res, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuthGuard } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Request, Response } from 'express';
 import { Repository } from 'typeorm';
 import { BlockedUser } from '../dev-panel/entities/block.entities';
+import { DiscordCallbackGuard } from './discord-callback.guard';
 import { DiscordAuthGuard } from './discord-auth.guard';
 import { SessionGuard } from './session.guard';
 import type { SessionUser } from './session.serializer';
@@ -25,7 +25,7 @@ export class AuthController {
   }
 
   @Get('callback')
-  @UseGuards(AuthGuard('discord'))
+  @UseGuards(DiscordCallbackGuard)
   async discordCallback(@Req() req: Request, @Res() res: Response) {
     const frontendUrl = this.config.get<string>('FRONTEND_URL', 'http://localhost:5173');
     const session = req.session as { save: (cb: (err?: Error) => void) => void };

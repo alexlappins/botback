@@ -37,14 +37,17 @@ export class ErrorGroupsService {
     const now = new Date();
     // One statement: insert or bump. A concurrent burst of the same error must
     // not create duplicate groups.
+    // The explicit casts matter: `updated_at` is `timestamp` when TypeORM created
+    // the table and `timestamptz` when the SQL migration did, and Postgres refuses
+    // one untyped parameter used for both ("inconsistent types deduced").
     await this.repo.query(
       `INSERT INTO error_groups
          (fingerprint, type, module, message, stack, count, guild_ids, status, first_seen_at, last_seen_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 1, $6, 'new', $7, $7, $7)
+       VALUES ($1, $2, $3, $4, $5, 1, $6::text[], 'new', $7::timestamptz, $7::timestamptz, $7::timestamptz)
        ON CONFLICT (fingerprint) DO UPDATE SET
          count = error_groups.count + 1,
-         last_seen_at = $7,
-         updated_at = $7,
+         last_seen_at = $7::timestamptz,
+         updated_at = $7::timestamptz,
          stack = COALESCE(error_groups.stack, EXCLUDED.stack),
          guild_ids = (
            SELECT ARRAY(SELECT DISTINCT unnest(error_groups.guild_ids || EXCLUDED.guild_ids) LIMIT 200)

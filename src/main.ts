@@ -5,6 +5,8 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import session from 'express-session';
+import { DataSource } from 'typeorm';
+import { PgSessionStore } from './auth/pg-session.store';
 import { DbLoggerService } from './dev-panel/logs/db-logger.service';
 
 async function bootstrap() {
@@ -47,14 +49,24 @@ async function bootstrap() {
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
   const secret = process.env.SESSION_SECRET || 'change-me-in-production';
+  const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  // Sessions live in Postgres so restarts don't sign everyone out. If the store
+  // can't be built for any reason, fall back to the old in-memory behaviour.
+  let sessionStore: session.Store | undefined;
+  try {
+    sessionStore = new PgSessionStore(app.get(DataSource), SESSION_TTL_MS);
+  } catch (e) {
+    console.error('[sessions] falling back to in-memory store:', (e as Error).message);
+  }
   app.use(
     session({
       name: 'bot.sid',
       secret,
+      ...(sessionStore ? { store: sessionStore } : {}),
       resave: false,
       saveUninitialized: false,
       cookie: {
-        maxAge: 7 * 24 * 60 * 60 * 1000,
+        maxAge: SESSION_TTL_MS,
         httpOnly: true,
         secure: false,
         sameSite: 'lax',

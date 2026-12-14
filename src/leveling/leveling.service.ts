@@ -205,6 +205,10 @@ export class LevelingService {
     eventType: XpEventType,
     opts: { updateMessageCounter?: boolean; updateVoiceMinutes?: number; updateWatchMinutes?: number } = {},
   ): Promise<AwardXpResult> {
+    // Defensive: BigInt() throws on fractions/NaN, and the history column is int32.
+    amount = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+    const INT32_MAX = 2_147_483_647;
+    const loggedAmount = Math.max(-INT32_MAX, Math.min(INT32_MAX, amount));
     const row = await this.getOrCreateXp(serverId, discordId);
     const oldTotal = BigInt(row.totalXp);
     const oldLevel = row.level;
@@ -241,7 +245,7 @@ export class LevelingService {
       serverId,
       discordId,
       eventType,
-      xpAmount: amount,
+      xpAmount: loggedAmount,
       newTotal: newTotal.toString(),
       newLevel,
     });

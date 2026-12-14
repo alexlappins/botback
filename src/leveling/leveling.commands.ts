@@ -83,11 +83,18 @@ class UserDto {
   user?: { id: string; username: string; bot?: boolean };
 }
 
+/**
+ * Upper bound for admin XP commands. The XP history table stores the amount in a
+ * 32-bit integer, so anything above ~2.1 billion used to save the new total and
+ * then crash on the history row. One billion is far past level 100 anyway.
+ */
+const MAX_ADMIN_XP = 1_000_000_000;
+
 class UserAmountDto {
   @UserOption({ name: 'user', description: 'Target user', required: true })
   user: { id: string; username: string };
 
-  @IntegerOption({ name: 'amount', description: 'XP amount', required: true, min_value: 1 })
+  @IntegerOption({ name: 'amount', description: 'XP amount', required: true, min_value: 1, max_value: MAX_ADMIN_XP })
   amount: number;
 }
 
@@ -95,7 +102,7 @@ class UserSetDto {
   @UserOption({ name: 'user', description: 'Target user', required: true })
   user: { id: string; username: string };
 
-  @IntegerOption({ name: 'amount', description: 'XP amount', required: true, min_value: 0 })
+  @IntegerOption({ name: 'amount', description: 'XP amount', required: true, min_value: 0, max_value: MAX_ADMIN_XP })
   amount: number;
 }
 
