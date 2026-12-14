@@ -1,3 +1,4 @@
+import { normCardFont, normRankCardStyle } from '../cards/card-style';
 import {
   Body,
   Controller,
@@ -167,12 +168,16 @@ export class TemplateLevelingAdminController {
       'rankAccentColor',
       'rankProgressColor',
       'rankProgressBgColor',
+      'rankCardStyle',
+      'rankCardFont',
     ] as const;
     for (const k of allowedKeys) {
       if (body[k] !== undefined) {
         (current as unknown as Record<string, unknown>)[k] = body[k] as unknown;
       }
     }
+    current.rankCardStyle = normRankCardStyle(current.rankCardStyle);
+    current.rankCardFont = normCardFont(current.rankCardFont);
     // Sanity-clamp
     current.chatXpMin = clamp(current.chatXpMin, 0, 1000);
     current.chatXpMax = clamp(current.chatXpMax, current.chatXpMin, 1000);

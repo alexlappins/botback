@@ -194,6 +194,8 @@ export class TemplateLevelingDeployService {
       targetSettings.rankAccentColor = tplSettings.rankAccentColor;
       targetSettings.rankProgressColor = tplSettings.rankProgressColor;
       targetSettings.rankProgressBgColor = tplSettings.rankProgressBgColor;
+      targetSettings.rankCardStyle = tplSettings.rankCardStyle ?? 'classic';
+      targetSettings.rankCardFont = tplSettings.rankCardFont ?? 'inter';
     } else {
       // Defaults — entity-level defaults are enough, just flip enabled on.
       targetSettings.enabled = true;

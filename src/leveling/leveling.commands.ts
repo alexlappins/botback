@@ -176,6 +176,10 @@ export class LevelingPublicCommands {
       memberId: targetId,
       username,
       avatarUrl,
+      resolveName: async (id) => {
+        const m = await interaction.guild?.members.fetch(id).catch(() => null);
+        return m?.user.username ?? null;
+      },
     });
 
     if (png) {

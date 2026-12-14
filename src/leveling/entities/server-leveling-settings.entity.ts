@@ -99,6 +99,14 @@ export class ServerLevelingSettings {
   @Column({ name: 'rank_progress_bg_color', type: 'varchar', length: 32, default: 'rgba(255,255,255,0.2)' })
   rankProgressBgColor: string;
 
+  /** 'classic' = original 800×300 card; 'sheet' = 1024×400 character sheet. */
+  @Column({ name: 'rank_card_style', type: 'varchar', length: 16, default: 'classic' })
+  rankCardStyle: string;
+
+  /** Font of the sheet card: 'inter' | 'fredoka'. */
+  @Column({ name: 'rank_card_font', type: 'varchar', length: 16, default: 'inter' })
+  rankCardFont: string;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

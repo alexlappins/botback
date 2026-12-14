@@ -85,6 +85,8 @@ export class LevelingService {
     memberId: string;
     username: string;
     avatarUrl: string;
+    /** Resolves a member's display name; used for the "overtake" line of the sheet card. */
+    resolveName?: (discordId: string) => Promise<string | null>;
   }): Promise<Buffer | null> {
     const cached = this.rankCardCache.get(args.serverId, args.memberId);
     if (cached) return cached;
@@ -95,6 +97,14 @@ export class LevelingService {
     const rank = await this.rankPosition(args.serverId, args.memberId, 'all');
     const totalMembers = await this.xpRepo.count({ where: { serverId: args.serverId } });
     const settings = await this.getSettings(args.serverId);
+
+    // Extras only the sheet card shows — skipped entirely for the classic card.
+    let nextTier: ServerTier | null = null;
+    let rival: { name: string; xpGap: number } | null = null;
+    if (settings.rankCardStyle === 'sheet') {
+      nextTier = tiers.find((t) => t.startLevel > xp.level) ?? null;
+      rival = await this.rivalAbove(args.serverId, BigInt(xp.totalXp), args.resolveName).catch(() => null);
+    }
 
     const png = await this.rankCardRenderer.render(
       buildRankCardData({
@@ -107,11 +117,34 @@ export class LevelingService {
         messagesCount: Number(xp.messagesCount),
         voiceMinutes: Number(xp.voiceMinutes),
         tier,
+        nextTier,
+        rival,
       }),
       settings,
     );
     if (png) this.rankCardCache.put(args.serverId, args.memberId, png);
     return png;
+  }
+
+  /** Closest member above `totalXp` in the all-time ranking, with a resolvable name. */
+  private async rivalAbove(
+    serverId: string,
+    totalXp: bigint,
+    resolveName?: (discordId: string) => Promise<string | null>,
+  ): Promise<{ name: string; xpGap: number } | null> {
+    if (!resolveName) return null;
+    const row = await this.xpRepo
+      .createQueryBuilder('x')
+      .where('x.server_id = :serverId', { serverId })
+      .andWhere('x.total_xp > :value', { value: totalXp.toString() })
+      .orderBy('x.total_xp', 'ASC')
+      .limit(1)
+      .getOne();
+    if (!row) return null;
+    const name = await resolveName(row.discordId);
+    if (!name) return null;
+    const gap = BigInt(row.totalXp) - totalXp;
+    return { name, xpGap: Number(gap > 0n ? gap : 0n) };
   }
 
   // ── Settings / tiers (auto-seed on first read) ─────────

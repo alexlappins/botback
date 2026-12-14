@@ -43,6 +43,7 @@ import {
 } from './leveling-permissions.service';
 import { LevelingService } from './leveling.service';
 import { RankCardCacheService } from './rank-card-cache.service';
+import { normCardFont, normRankCardStyle } from '../cards/card-style';
 import {
   RankCardRendererService,
   buildRankCardData,
@@ -163,12 +164,16 @@ export class LevelingController {
       'rankAccentColor',
       'rankProgressColor',
       'rankProgressBgColor',
+      'rankCardStyle',
+      'rankCardFont',
     ] as const;
     for (const k of allowedKeys) {
       if (body[k] !== undefined) {
         (current as unknown as Record<string, unknown>)[k] = body[k] as unknown;
       }
     }
+    current.rankCardStyle = normRankCardStyle(current.rankCardStyle);
+    current.rankCardFont = normCardFont(current.rankCardFont);
     // Sanity-clamp numeric ranges
     current.chatXpMin = clamp(current.chatXpMin, 0, 1000);
     current.chatXpMax = clamp(current.chatXpMax, current.chatXpMin, 1000);
@@ -497,6 +502,8 @@ export class LevelingController {
       rankAccentColor: body.rankAccentColor ?? settings.rankAccentColor,
       rankProgressColor: body.rankProgressColor ?? settings.rankProgressColor,
       rankProgressBgColor: body.rankProgressBgColor ?? settings.rankProgressBgColor,
+      rankCardStyle: normRankCardStyle(body.rankCardStyle ?? settings.rankCardStyle),
+      rankCardFont: normCardFont(body.rankCardFont ?? settings.rankCardFont),
     };
     // Default avatar #2 from Discord CDN — neutral placeholder.
     const sampleAvatar = 'https://cdn.discordapp.com/embed/avatars/2.png';
@@ -511,6 +518,8 @@ export class LevelingController {
         messagesCount: 1234,
         voiceMinutes: 320,
         tier: { name: 'Veteran', emoji: '⚔️', color: style.rankAccentColor } as never,
+        nextTier: { name: 'Legend', startLevel: 40 } as never,
+        rival: { name: 'Rival', xpGap: 330 },
       }),
       style,
     );
@@ -552,6 +561,10 @@ export class LevelingController {
       memberId: member.id,
       username: member.user.username,
       avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }),
+      resolveName: async (id) => {
+        const m = await guild.members.fetch(id).catch(() => null);
+        return m?.user.username ?? null;
+      },
     });
     if (!png) throw new BadRequestException('Failed to render rank card');
 

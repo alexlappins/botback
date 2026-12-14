@@ -5,6 +5,7 @@ import { AvatarCacheService } from './avatar-cache.service';
 import type { ServerLevelingSettings } from './entities/server-leveling-settings.entity';
 import type { ServerTier } from './entities/server-tier.entity';
 import { levelProgress } from './level-formula';
+import { renderRankSheet } from './rank-sheet-renderer';
 
 const CARD_W = 800;
 const CARD_H = 300;
@@ -26,6 +27,10 @@ export interface RankCardData {
   totalMembers: number;    // total ranked members
   messagesCount: number;
   voiceMinutes: number;
+  /** Next tier above the current one (sheet style only). */
+  nextTier?: { name: string; startLevel: number } | null;
+  /** Closest member above in the all-time ranking (sheet style only). */
+  rival?: { name: string; xpGap: number } | null;
 }
 
 export type RankCardStyle = Pick<
@@ -38,7 +43,8 @@ export type RankCardStyle = Pick<
   | 'rankAccentColor'
   | 'rankProgressColor'
   | 'rankProgressBgColor'
->;
+> &
+  Partial<Pick<ServerLevelingSettings, 'rankCardStyle' | 'rankCardFont'>>;
 
 @Injectable()
 export class RankCardRendererService {
@@ -53,6 +59,9 @@ export class RankCardRendererService {
    */
   async render(data: RankCardData, style: RankCardStyle): Promise<Buffer | null> {
     try {
+      if (style.rankCardStyle === 'sheet') {
+        return await renderRankSheet(data, style, (url) => this.avatars.get(url));
+      }
       const canvas = createCanvas(CARD_W, CARD_H);
       const c = canvas.getContext('2d');
 
@@ -289,6 +298,8 @@ export function buildRankCardData(args: {
   messagesCount: number;
   voiceMinutes: number;
   tier: ServerTier | null;
+  nextTier?: ServerTier | null;
+  rival?: { name: string; xpGap: number } | null;
 }): RankCardData {
   const progress = levelProgress(args.totalXp, args.level);
   return {
@@ -306,5 +317,7 @@ export function buildRankCardData(args: {
     totalMembers: args.totalMembers,
     messagesCount: args.messagesCount,
     voiceMinutes: args.voiceMinutes,
+    nextTier: args.nextTier ? { name: args.nextTier.name, startLevel: args.nextTier.startLevel } : null,
+    rival: args.rival ?? null,
   };
 }
