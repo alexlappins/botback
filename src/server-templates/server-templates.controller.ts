@@ -142,6 +142,10 @@ export class ServerTemplatesController {
       goodbyeEnabled?: boolean;
       goodbyeChannelName?: string | null;
       levelingEnabled?: boolean;
+      notifyMentionsOnly?: boolean;
+      suppressSystemJoin?: boolean;
+      afkChannelName?: string | null;
+      automodPreset?: boolean;
     },
   ) {
     await this.ensureTemplate(id);
@@ -150,6 +154,12 @@ export class ServerTemplatesController {
       if (!name) throw new BadRequestException('name cannot be empty');
       await this.templateRepo.update(id, { name });
     }
+    const serverFields: Record<string, unknown> = {};
+    if (body.notifyMentionsOnly !== undefined) serverFields.notifyMentionsOnly = !!body.notifyMentionsOnly;
+    if (body.suppressSystemJoin !== undefined) serverFields.suppressSystemJoin = !!body.suppressSystemJoin;
+    if (body.afkChannelName !== undefined) serverFields.afkChannelName = body.afkChannelName?.trim() || null;
+    if (body.automodPreset !== undefined) serverFields.automodPreset = !!body.automodPreset;
+    if (Object.keys(serverFields).length) await this.templateRepo.update(id, serverFields);
     if (body.description !== undefined) {
       await this.templateRepo.update(id, { description: body.description?.trim() || null });
     }
@@ -206,6 +216,7 @@ export class ServerTemplatesController {
         'welcomeEnabled', 'welcomeSendMode', 'welcomeChannelName', 'welcomeReturningEnabled',
         'goodbyeEnabled', 'goodbyeChannelName',
         'levelingEnabled',
+        'notifyMentionsOnly', 'suppressSystemJoin', 'afkChannelName', 'automodPreset',
         'createdAt', 'updatedAt',
       ],
     });

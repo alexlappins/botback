@@ -1,6 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, EmbedBuilder } from 'discord.js';
+import {
+  ActionRowBuilder,
+  AutoModerationActionType,
+  AutoModerationRuleEventType,
+  AutoModerationRuleKeywordPresetType,
+  AutoModerationRuleTriggerType,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  Client,
+  EmbedBuilder,
+  GuildDefaultMessageNotifications,
+  GuildSystemChannelFlags,
+  type Guild,
+} from 'discord.js';
 import { Repository } from 'typeorm';
 import type { LogChannelsConfig } from '../common/storage/guild-storage.service';
 import { GuildStorageService } from '../common/storage/guild-storage.service';
@@ -668,6 +682,10 @@ export class TemplateInstallService {
         }
       }
 
+      // 3.3. Server-level settings (opt-in per template, each one best-effort:
+      // a failure becomes a warning and never aborts the install).
+      await this.applyServerSettings(guild, template, warnings);
+
       // 4. Сообщения: группируем по channelName, сортируем по messageOrder
       options.onProgress?.('messages');
       const messages = (template.messages ?? []).slice().sort(
@@ -1169,6 +1187,107 @@ export class TemplateInstallService {
 
     if (!hasContent) return undefined;
     return embed;
+  }
+
+  /**
+   * Opt-in server settings from the template. Every block is independent and
+   * wrapped: missing permissions or an unsupported server only add a warning.
+   */
+  private async applyServerSettings(
+    guild: Guild,
+    template: ServerTemplate,
+    warnings: string[],
+  ): Promise<void> {
+    if (template.notifyMentionsOnly) {
+      try {
+        await guild.setDefaultMessageNotifications(GuildDefaultMessageNotifications.OnlyMentions);
+      } catch (e) {
+        warnings.push(`Failed to set default notifications: ${(e as Error).message}`);
+      }
+    }
+
+    if (template.suppressSystemJoin) {
+      try {
+        const current = guild.systemChannelFlags?.bitfield ?? 0;
+        await guild.setSystemChannelFlags(
+          current |
+            GuildSystemChannelFlags.SuppressJoinNotifications |
+            GuildSystemChannelFlags.SuppressJoinNotificationReplies,
+        );
+      } catch (e) {
+        warnings.push(`Failed to turn off system join messages: ${(e as Error).message}`);
+      }
+    }
+
+    const afkName = template.afkChannelName?.trim();
+    if (afkName) {
+      try {
+        const afk = guild.channels.cache.find(
+          (c) => c.type === ChannelType.GuildVoice && c.name === afkName,
+        );
+        if (!afk) {
+          warnings.push(`AFK channel "${afkName}" not found on the server`);
+        } else {
+          await guild.setAFKChannel(afk.id);
+          await guild.setAFKTimeout(900);
+        }
+      } catch (e) {
+        warnings.push(`Failed to set AFK channel: ${(e as Error).message}`);
+      }
+    }
+
+    if (template.automodPreset) {
+      await this.applyAutomodPreset(guild, warnings);
+    }
+  }
+
+  /**
+   * Three conservative AutoMod rules. Discord allows one rule per built-in
+   * trigger type, so anything the owner already configured is left untouched.
+   */
+  private async applyAutomodPreset(guild: Guild, warnings: string[]): Promise<void> {
+    let existing: Set<AutoModerationRuleTriggerType>;
+    try {
+      const rules = await guild.autoModerationRules.fetch();
+      existing = new Set(rules.map((r) => r.triggerType));
+    } catch (e) {
+      warnings.push(`AutoMod skipped: ${(e as Error).message}`);
+      return;
+    }
+    const block = [{ type: AutoModerationActionType.BlockMessage as const }];
+    const presets = [
+      {
+        name: 'Level UP · spam',
+        triggerType: AutoModerationRuleTriggerType.Spam,
+        triggerMetadata: undefined,
+      },
+      {
+        name: 'Level UP · mention spam',
+        triggerType: AutoModerationRuleTriggerType.MentionSpam,
+        triggerMetadata: { mentionTotalLimit: 8 },
+      },
+      {
+        name: 'Level UP · slurs',
+        triggerType: AutoModerationRuleTriggerType.KeywordPreset,
+        triggerMetadata: { presets: [AutoModerationRuleKeywordPresetType.Slurs] },
+      },
+    ];
+    for (const p of presets) {
+      if (existing.has(p.triggerType)) continue;
+      try {
+        await guild.autoModerationRules.create({
+          name: p.name,
+          eventType: AutoModerationRuleEventType.MessageSend,
+          triggerType: p.triggerType,
+          triggerMetadata: p.triggerMetadata,
+          actions: block,
+          enabled: true,
+          reason: 'Level UP template install',
+        });
+      } catch (e) {
+        warnings.push(`AutoMod rule "${p.name}" not created: ${(e as Error).message}`);
+      }
+    }
   }
 
   /**

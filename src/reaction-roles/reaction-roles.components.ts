@@ -32,6 +32,43 @@ export class ReactionRolesComponents {
     return this.applyRoleButton(interaction, roleId, 'take');
   }
 
+  /**
+   * "Pick one" role (template: customId rr/one/<group>/<id>). Works like a
+   * toggle, but taking a role first removes the member's other roles from the
+   * same group. The group is read from the sibling buttons of this message,
+   * so nothing is stored.
+   */
+  @Button(`${REACTION_ROLE_PREFIX}/one/:group/:roleId`)
+  async onExclusiveRoleButton(
+    @Context() [interaction]: ButtonContext,
+    @ComponentParam('group') group: string,
+    @ComponentParam('roleId') roleId: string,
+  ) {
+    try {
+      const guild = interaction.guild;
+      const member =
+        guild?.members.cache.get(interaction.user.id) ??
+        (await guild?.members.fetch(interaction.user.id).catch(() => null));
+      if (guild && member && /^\d+$/.test(roleId) && !member.roles.cache.has(roleId)) {
+        const prefix = `${REACTION_ROLE_PREFIX}/one/${group}/`;
+        const rows = interaction.message.components as unknown as Array<{
+          components?: Array<{ customId?: string | null }>;
+        }>;
+        const siblings = rows
+          .flatMap((row) => row.components ?? [])
+          .map((c) => c.customId ?? '')
+          .filter((id) => id.startsWith(prefix))
+          .map((id) => id.slice(prefix.length))
+          .filter((id) => /^\d+$/.test(id) && id !== roleId && member.roles.cache.has(id));
+        if (siblings.length) await member.roles.remove(siblings);
+      }
+    } catch (e) {
+      // Not fatal: fall through and still give the requested role.
+      console.error('[ReactionRoles] Failed to clear sibling roles:', e);
+    }
+    return this.applyRoleButton(interaction, roleId, 'toggle');
+  }
+
   /** Переключить роль (шаблон: customId rr/<id>) */
   @Button(`${REACTION_ROLE_PREFIX}/:roleId`)
   async onRoleButton(

@@ -102,6 +102,23 @@ export class ServerTemplate {
   @Column({ name: 'leveling_enabled', type: 'boolean', default: false })
   levelingEnabled: boolean;
 
+  // ── Server settings applied at install (all opt-in; defaults keep old behaviour) ──
+  /** Set the server's default notifications to "only @mentions". */
+  @Column({ name: 'notify_mentions_only', type: 'boolean', default: false })
+  notifyMentionsOnly: boolean;
+
+  /** Turn off Discord's own "X joined" system messages (the bot greets instead). */
+  @Column({ name: 'suppress_system_join', type: 'boolean', default: false })
+  suppressSystemJoin: boolean;
+
+  /** Voice channel (by NAME) to register as the server's AFK channel. */
+  @Column({ name: 'afk_channel_name', type: 'varchar', length: 128, nullable: true })
+  afkChannelName: string | null;
+
+  /** Create a small set of AutoMod rules (spam, mention spam, slurs). */
+  @Column({ name: 'automod_preset', type: 'boolean', default: false })
+  automodPreset: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
