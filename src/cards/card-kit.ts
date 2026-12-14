@@ -210,13 +210,32 @@ export function fitText(
   return { text: chars.join('') + '…', px };
 }
 
-/** Strip characters the bundled fonts cannot draw well (control chars, zero-width joiners). */
+let emojiFont: boolean | null = null;
+
+/** True when the host has a colour-emoji font; without one emoji would render as empty boxes. */
+function hasEmojiFont(): boolean {
+  if (emojiFont === null) {
+    emojiFont = GlobalFonts.families.some((f) => /emoji/i.test(f.family));
+  }
+  return emojiFont;
+}
+
+const PICTO = /\p{Extended_Pictographic}/u;
+
+/**
+ * Make a display name safe to draw: drops control and zero-width characters,
+ * and — only on hosts without an emoji font — emoji, so they never show up as
+ * empty boxes.
+ */
 export function cleanName(s: string | null | undefined, fallback = 'member'): string {
+  const keepEmoji = hasEmojiFont();
   let out = '';
   for (const ch of s ?? '') {
     const cp = ch.codePointAt(0) ?? 0;
-    const skip = cp < 0x20 || cp === 0x7f || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2028 && cp <= 0x202f) || cp === 0xfeff;
-    if (!skip) out += ch;
+    const control = cp < 0x20 || cp === 0x7f || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2028 && cp <= 0x202f) || cp === 0xfeff;
+    const emojiPart = cp === 0xfe0f || (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) || PICTO.test(ch);
+    if (control || (!keepEmoji && emojiPart)) continue;
+    out += ch;
   }
-  return out.trim() || fallback;
+  return out.replace(/\s+/g, ' ').trim() || fallback;
 }
