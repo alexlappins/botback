@@ -15,7 +15,14 @@ import {
   DEFAULT_USERNAME_CONFIG,
 } from './image-config.types';
 import type { RenderInput } from './image-renderer.service';
-import { type TicketData, type TicketGoal, type TicketState, renderTicket } from './ticket-renderer';
+import { animateTicket } from '../cards/ticket-animation';
+import {
+  type TicketData,
+  type TicketGoal,
+  type TicketState,
+  renderTicket,
+  ticketAnimSpec,
+} from './ticket-renderer';
 
 export interface GoalSettings {
   enabled: boolean;
@@ -25,6 +32,7 @@ export interface GoalSettings {
   autoStep: number;
   jubileeStep: number;
   welcomeCardStyle: WelcomeCardStyle;
+  animated: boolean;
 }
 
 export const GOAL_DEFAULTS: GoalSettings = {
@@ -35,6 +43,7 @@ export const GOAL_DEFAULTS: GoalSettings = {
   autoStep: 0,
   jubileeStep: 100,
   welcomeCardStyle: 'auto',
+  animated: false,
 };
 
 const MAX_TARGET = 100_000_000;
@@ -107,6 +116,7 @@ export class GoalsService {
       autoStep: row.autoStep,
       jubileeStep: row.jubileeStep,
       welcomeCardStyle: normStyle(row.welcomeCardStyle),
+      animated: row.animated === true,
     };
   }
 
@@ -210,7 +220,15 @@ export class GoalsService {
       firstJoined: back?.firstJoined ?? null,
       watermark: opts.watermark,
     };
-    return renderTicket(data, await this.cardStyle(guild.id));
+    const style = await this.cardStyle(guild.id);
+    const png = await renderTicket(data, style);
+    if (!goal.animated) return png;
+    // Animated on request; the still image is the answer to any problem.
+    const spec = ticketAnimSpec(data, style);
+    if (!spec) return png;
+    const gif = await animateTicket(png, spec).catch(() => null);
+    if (!gif) this.logger.debug(`Animated ticket skipped for ${guild.id}, sending the still image`);
+    return gif ?? png;
   }
 
   /** Used ("torn") ticket for a member who left. Throws on failure. */
@@ -274,7 +292,11 @@ export class GoalsService {
       daysOnBoard: 214,
       level: 12,
     };
-    return renderTicket(data, await this.cardStyle(guildId));
+    const style = await this.cardStyle(guildId);
+    const png = await renderTicket(data, style);
+    if (!form.animated) return png;
+    const spec = ticketAnimSpec(data, style);
+    return (spec && (await animateTicket(png, spec).catch(() => null))) || png;
   }
 }
 
@@ -298,5 +320,6 @@ export function sanitizeGoal(raw: Record<string, unknown>): GoalSettings {
     autoStep: int(raw.autoStep, 0, MAX_TARGET, 0),
     jubileeStep: int(raw.jubileeStep, 0, MAX_TARGET, 100),
     welcomeCardStyle: normStyle(raw.welcomeCardStyle),
+    animated: raw.animated === true,
   };
 }

@@ -50,6 +50,10 @@ export class ServerGoal {
   @Column({ name: 'welcome_card_style', type: 'varchar', length: 16, default: 'auto' })
   welcomeCardStyle: WelcomeCardStyle;
 
+  /** Send the welcome ticket as a quiet looping GIF instead of a still image. */
+  @Column({ type: 'boolean', default: false })
+  animated: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

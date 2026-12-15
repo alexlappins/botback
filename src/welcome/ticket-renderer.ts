@@ -15,6 +15,7 @@ import {
   roundRectPath,
   setFont,
 } from '../cards/card-kit';
+import type { TicketAnimSpec } from '../cards/ticket-animation';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import {
   type Theme,
@@ -139,6 +140,20 @@ export async function renderTicket(data: TicketData, style: RankCardStyle): Prom
 
   if (data.watermark) drawWatermark(c);
   return canvas.toBuffer('image/png');
+}
+
+/** What the GIF worker needs to animate this ticket; null = this state stays a still image. */
+export function ticketAnimSpec(data: TicketData, style: RankCardStyle): TicketAnimSpec | null {
+  if (data.state === 'bye') return null;
+  const look = buildLook(data, style);
+  const goal = data.goal;
+  const pct = goal ? clamp(goal.target > 0 ? goal.current / goal.target : 0, 0, 1) : 0;
+  return {
+    state: data.state,
+    fillW: goal ? Math.max(pct > 0 ? 20 : 0, BAR_W * pct) : null,
+    knob: Boolean(goal) && pct < 1,
+    acc: `${look.acc.r},${look.acc.g},${look.acc.b}`,
+  };
 }
 
 // ── Colours per state ───────────────────────────────────────

@@ -12,6 +12,7 @@ import { resolveVariables } from './variable-resolver';
 import type { WelcomeTemplate } from './entities/welcome-template.entity';
 import type { GoodbyeTemplate } from './entities/goodbye-template.entity';
 import { GoalsService, isCustomWelcomeImage } from './goals.service';
+import { isGif } from '../cards/ticket-animation';
 
 @Injectable()
 export class WelcomeListeners {
@@ -91,7 +92,7 @@ export class WelcomeListeners {
             { premium },
           );
         }
-        if (buf) files.push(new AttachmentBuilder(buf, { name: 'welcome.png' }));
+        if (buf) files.push(new AttachmentBuilder(buf, { name: isGif(buf) ? 'welcome.gif' : 'welcome.png' }));
       }
       const plain = attachmentFor(variant.attachmentUrl);
       if (plain) files.push(plain);

@@ -20,6 +20,7 @@ import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
 import { GoalsService, sanitizeGoal } from './goals.service';
 import type { TicketState } from './ticket-renderer';
+import { isGif } from '../cards/ticket-animation';
 
 const STATES: TicketState[] = ['normal', 'last_step', 'gold', 'lucky', 'back', 'bye'];
 
@@ -91,7 +92,7 @@ export class GoalsController {
         username: u.username || 'new member',
         avatarUrl,
       });
-      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Type', isGif(png) ? 'image/gif' : 'image/png');
       res.setHeader('Cache-Control', 'no-store');
       res.end(png);
     } catch {
