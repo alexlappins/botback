@@ -152,6 +152,11 @@ export class LevelingService {
 
   // ── Settings / tiers (auto-seed on first read) ─────────
 
+  /** Read-only settings lookup — never creates the row (used by cards outside leveling). */
+  async peekSettings(serverId: string): Promise<ServerLevelingSettings | null> {
+    return this.settingsRepo.findOne({ where: { serverId } });
+  }
+
   async getSettings(serverId: string): Promise<ServerLevelingSettings> {
     let s = await this.settingsRepo.findOne({ where: { serverId } });
     if (!s) {

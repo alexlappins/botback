@@ -1,4 +1,4 @@
-import { GlobalFonts, type Image, type SKRSContext2D } from '@napi-rs/canvas';
+import { GlobalFonts, loadImage, type Image, type SKRSContext2D } from '@napi-rs/canvas';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
@@ -238,4 +238,60 @@ export function cleanName(s: string | null | undefined, fallback = 'member'): st
     out += ch;
   }
   return out.replace(/\s+/g, ' ').trim() || fallback;
+}
+
+// ── Remote images ──────────────────────────────────────────
+
+/** Download and decode an image; null on any failure or after `timeoutMs`. */
+export async function fetchImage(url: string | null | undefined, timeoutMs = 6000): Promise<Image | null> {
+  if (!url) return null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!buf.length || buf.length > 12 * 1024 * 1024) return null;
+      return await loadImage(buf);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Break text into at most `maxLines` lines of `maxWidth`; the last one gets an ellipsis. Uses ctx.font. */
+export function wrapText(c: SKRSContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+  const words = text.split(' ').filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  const fits = (s: string) => c.measureText(s).width <= maxWidth;
+  const hardCut = (s: string, suffix: string): string => {
+    const chars = Array.from(s);
+    while (chars.length > 1 && !fits(chars.join('') + suffix)) chars.pop();
+    return chars.join('') + suffix;
+  };
+  for (let i = 0; i < words.length; i++) {
+    const next = line ? `${line} ${words[i]}` : words[i];
+    if (fits(next)) {
+      line = next;
+      continue;
+    }
+    if (lines.length === maxLines - 1) {
+      lines.push(hardCut(next, '…'));
+      return lines;
+    }
+    if (line) {
+      lines.push(line);
+      line = words[i];
+      if (!fits(line)) line = hardCut(line, '…');
+    } else {
+      lines.push(hardCut(words[i], '…'));
+      line = '';
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
 }

@@ -10,8 +10,10 @@ import {
   Client,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   type ColorResolvable,
   type Guild,
+  type GuildTextBasedChannel,
 } from 'discord.js';
 import { Repository } from 'typeorm';
 
@@ -24,6 +26,8 @@ import { PremiumService } from '../premium/premium.service';
 import { TwitchHelixService, type TwitchStream, type TwitchUser } from './twitch-helix.service';
 import { LogEvent } from '../logs/entities/log-event.entity';
 import { buttonsToRow, validateTemplateButtons } from '../guild-data/template-buttons';
+import { LevelingService } from '../leveling/leveling.service';
+import { DEFAULT_CARD_STYLE, renderLiveCard } from './live-card-renderer';
 
 export interface StreamOnlineEvent {
   broadcasterUserId: string;
@@ -65,6 +69,7 @@ export class StreamNotificationsService {
     private readonly personalization: BotPersonalizationService,
       private readonly securityBridge: SecurityBridge,
     private readonly dispatcher: TwitchEventDispatcher,
+    private readonly leveling: LevelingService,
   ) {
     // Existing live notifications keep working through the new dispatcher
     // (TZ-A §0.1) — same payload mapping as the old direct calls.
@@ -301,6 +306,7 @@ export class StreamNotificationsService {
     // ── Embed variation: full editor payload on Premium, legacy config otherwise ──
     let embed: EmbedBuilder;
     let defaultButton: ButtonBuilder | null = null;
+    const customEmbed = Boolean(isPremium && sub.embedJson && Object.keys(sub.embedJson).length);
     if (isPremium && sub.embedJson && Object.keys(sub.embedJson).length) {
       embed = new EmbedBuilder(
         substituteVars(sub.embedJson, vars, stream) as never,
@@ -314,6 +320,19 @@ export class StreamNotificationsService {
     // define their own — otherwise we'd push a fourth button onto the row.
     if (!rows.length && defaultButton) {
       rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(defaultButton));
+    }
+
+    // ── Card image instead of the stock embed ──
+    // Only when the admin has not designed their own embed: a custom editor
+    // payload or custom legacy texts/colour keep the embed exactly as before.
+    // Any failure (render, upload, permissions) falls through to the embed.
+    if (!customEmbed && !hasCustomLegacy(cfg)) {
+      try {
+        const sent = await this.trySendCard(guild, channel, sub, vars, stream, user, content, rows);
+        if (sent) return;
+      } catch (e) {
+        this.logger.warn(`live card for ${sub.guildId} failed, using embed: ${(e as Error).message}`);
+      }
     }
 
     // If the admin's content text contains a URL we don't want Discord to add
@@ -331,6 +350,47 @@ export class StreamNotificationsService {
         // Most common: bot missing Send Messages / Embed Links in this channel.
         this.logger.warn(`send for ${sub.guildId}/${sub.discordChannelId}: ${e.message}`);
       });
+  }
+
+  /** Render and post the T2 "stream is live" card. Returns false when it could not be drawn. */
+  private async trySendCard(
+    guild: Guild,
+    channel: unknown,
+    sub: StreamSubscription,
+    vars: Record<string, string>,
+    stream: TwitchStream | null,
+    user: TwitchUser | null,
+    content: string,
+    rows: ActionRowBuilder<ButtonBuilder>[],
+  ): Promise<boolean> {
+    const me = guild.members.me;
+    const perms = me ? (channel as GuildTextBasedChannel).permissionsFor(me) : null;
+    if (perms && !perms.has(PermissionFlagsBits.AttachFiles)) return false;
+
+    const style = (await this.leveling.peekSettings(sub.guildId).catch(() => null)) ?? DEFAULT_CARD_STYLE;
+    const preview = stream?.thumbnail_url
+      ? `${stream.thumbnail_url.replace('{width}', '960').replace('{height}', '540')}?t=${Date.now()}`
+      : null;
+    const png = await renderLiveCard(
+      {
+        streamer: vars.streamer,
+        login: vars.url.replace('https://twitch.tv/', ''),
+        avatarUrl: user?.profile_image_url ?? null,
+        title: vars.title,
+        game: vars.game,
+        viewers: Number(vars.viewers) || 0,
+        previewUrl: preview,
+      },
+      style,
+    );
+    const contentHasUrl = /\bhttps?:\/\//.test(content);
+    await this.personalization.sendBotMessage(guild, channel as never, {
+      content: content || undefined,
+      files: [new AttachmentBuilder(png, { name: 'live.png' })],
+      components: rows.length ? rows : undefined,
+      flags: contentHasUrl ? MessageFlags.SuppressEmbeds : undefined,
+    });
+    return true;
   }
 
   /**
@@ -535,6 +595,23 @@ function fileNameFor(url: string): string {
   const clean = url.split('?')[0];
   const ext = /\.(gif|png|jpe?g|webp|mp4)$/i.exec(clean)?.[1]?.toLowerCase();
   return `stream.${ext ?? 'png'}`;
+}
+
+/** True when the admin changed the legacy embed's texts, colour or toggles. */
+function hasCustomLegacy(cfg: EmbedConfig): boolean {
+  return Boolean(
+    differs(cfg.titleTemplate, '{streamer} is live on Twitch!') ||
+      differs(cfg.descriptionTemplate, '**{title}**') ||
+      differs(cfg.color, TWITCH_PURPLE) ||
+      cfg.showThumbnail === false ||
+      cfg.showGame === false ||
+      cfg.showStreamerAvatar === false,
+  );
+}
+
+function differs(value: string | undefined, standard: string): boolean {
+  const v = value?.trim();
+  return Boolean(v) && v!.toLowerCase() !== standard.toLowerCase();
 }
 
 function isHex(v: string | undefined): v is string {
