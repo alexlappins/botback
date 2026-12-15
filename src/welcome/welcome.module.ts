@@ -10,6 +10,7 @@ import { ServerGoal } from './entities/server-goal.entity';
 import { GoalsService } from './goals.service';
 import { GoalsController } from './goals.controller';
 import { LevelingModule } from '../leveling/leveling.module';
+import { GoalsModule } from '../goals/goals.module';
 
 import { WelcomeService } from './welcome.service';
 import { WelcomeController } from './welcome.controller';
@@ -34,6 +35,7 @@ import { DashboardModule } from '../dashboard/dashboard.module';
     ]),
     DashboardModule,
     LevelingModule,
+    GoalsModule,
   ],
   controllers: [WelcomeController, GoalsController],
   providers: [WelcomeService, WelcomeListeners, ImageRendererService, GoalsService],

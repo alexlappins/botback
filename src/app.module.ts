@@ -18,6 +18,7 @@ import { StoreModule } from './store/store.module';
 import { TemplatesModule } from './templates/templates.module';
 import { UploadModule } from './upload/upload.module';
 import { WelcomeModule } from './welcome/welcome.module';
+import { GoalsModule } from './goals/goals.module';
 import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
 import { TwitchModule } from './twitch/twitch.module';
@@ -61,6 +62,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     UploadModule,
     GuildDataModule,
     WelcomeModule,
+    GoalsModule,
     FeatureFlagsModule,
     PremiumModule,
     PersonalizationModule,

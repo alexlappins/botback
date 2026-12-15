@@ -243,6 +243,37 @@ export class LevelingService {
     return new Set(rows.map((r) => r.channelId));
   }
 
+  // ── Temporary XP boost (reward for a reached server goal) ──
+
+  private readonly xpBoosts = new Map<string, { multiplier: number; until: number }>();
+
+  /** Multiply earned XP on a server until `until`. Kept in memory; the goals module restores it on start. */
+  setXpBoost(serverId: string, multiplier: number, until: Date): void {
+    const m = Math.min(5, Math.max(1, Math.floor(multiplier)));
+    if (m <= 1 || until.getTime() <= Date.now()) {
+      this.xpBoosts.delete(serverId);
+      return;
+    }
+    this.xpBoosts.set(serverId, { multiplier: m, until: until.getTime() });
+  }
+
+  getXpBoost(serverId: string): { multiplier: number; until: Date } | null {
+    const b = this.xpBoosts.get(serverId);
+    if (!b) return null;
+    if (b.until <= Date.now()) {
+      this.xpBoosts.delete(serverId);
+      return null;
+    }
+    return { multiplier: b.multiplier, until: new Date(b.until) };
+  }
+
+  /** Earned XP only — admin grants/removals and negative amounts are never multiplied. */
+  private applyXpBoost(serverId: string, amount: number, eventType: XpEventType): number {
+    if (amount <= 0 || String(eventType).startsWith('admin')) return amount;
+    const b = this.getXpBoost(serverId);
+    return b ? amount * b.multiplier : amount;
+  }
+
   // ── Core: award XP (called by chat & voice paths) ──────
 
   /**
@@ -259,6 +290,7 @@ export class LevelingService {
   ): Promise<AwardXpResult> {
     // Defensive: BigInt() throws on fractions/NaN, and the history column is int32.
     amount = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+    amount = this.applyXpBoost(serverId, amount, eventType);
     const INT32_MAX = 2_147_483_647;
     const loggedAmount = Math.max(-INT32_MAX, Math.min(INT32_MAX, amount));
     const row = await this.getOrCreateXp(serverId, discordId);

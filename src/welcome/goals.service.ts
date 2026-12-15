@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 
 import { DEFAULT_CARD_STYLE } from '../cards/card-style';
 import { LevelingService } from '../leveling/leveling.service';
+import { GoalsEngine } from '../goals/goals-engine.service';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import { GuildMemberSeen } from './entities/guild-member-seen.entity';
 import { ServerGoal, type ServerGoalType, type WelcomeCardStyle } from './entities/server-goal.entity';
@@ -102,6 +103,7 @@ export class GoalsService {
     @InjectRepository(GuildMemberSeen)
     private readonly seenRepo: Repository<GuildMemberSeen>,
     private readonly leveling: LevelingService,
+    private readonly engine: GoalsEngine,
   ) {}
 
   /** Stored settings or defaults — never creates a row. */
@@ -188,9 +190,18 @@ export class GoalsService {
     opts: { returning: boolean; watermark: boolean },
   ): Promise<Buffer> {
     const guild = member.guild;
-    const goal = await this.get(guild.id);
-    const current = this.currentValue(goal, guild);
-    const claimed = await this.claimReached(guild.id, goal, current).catch(() => null);
+    let goal = await this.get(guild.id);
+    let current = this.currentValue(goal, guild);
+    let claimed: { reached: number; next: number | null } | null = null;
+    // A Premium goal marked "on ticket" replaces the free ticket goal.
+    const premiumGoal = await this.engine.ticketInfo(member).catch(() => null);
+    if (premiumGoal) {
+      goal = { ...goal, enabled: true, type: 'members', target: premiumGoal.target, title: premiumGoal.label };
+      current = premiumGoal.current;
+      if (premiumGoal.fresh) claimed = { reached: premiumGoal.target, next: premiumGoal.nextTarget };
+    } else {
+      claimed = await this.claimReached(guild.id, goal, current).catch(() => null);
+    }
     const { state, showGoal } = resolveTicketState({
       goal,
       current,
