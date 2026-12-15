@@ -24,4 +24,8 @@ export class GuildMemberSeen {
 
   @CreateDateColumn({ name: 'first_seen_at' })
   firstSeenAt: Date;
+
+  /** How many times this user has joined while the bot was watching. */
+  @Column({ name: 'join_count', type: 'int', default: 1 })
+  joinCount: number;
 }

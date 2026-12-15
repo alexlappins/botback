@@ -42,18 +42,7 @@ export interface LiveCardData {
   previewUrl: string | null;
 }
 
-/** Colours used when a server has never touched its rank-card settings. */
-export const DEFAULT_CARD_STYLE: RankCardStyle = {
-  rankBgImageUrl: null,
-  rankBgColor: '#1a1a1a',
-  rankOverlayOpacity: 40,
-  rankPrimaryTextColor: '#FFFFFF',
-  rankSecondaryTextColor: '#B0B0B0',
-  rankAccentColor: '#8b5cf6',
-  rankProgressColor: '#8b5cf6',
-  rankProgressBgColor: 'rgba(255,255,255,0.2)',
-  rankCardFont: 'inter',
-} as RankCardStyle;
+export { DEFAULT_CARD_STYLE } from '../cards/card-style';
 
 const W = 1024;
 const H = 400;

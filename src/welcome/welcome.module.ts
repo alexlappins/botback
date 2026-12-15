@@ -6,6 +6,10 @@ import { WelcomeTemplate } from './entities/welcome-template.entity';
 import { GoodbyeConfig } from './entities/goodbye-config.entity';
 import { GoodbyeTemplate } from './entities/goodbye-template.entity';
 import { GuildMemberSeen } from './entities/guild-member-seen.entity';
+import { ServerGoal } from './entities/server-goal.entity';
+import { GoalsService } from './goals.service';
+import { GoalsController } from './goals.controller';
+import { LevelingModule } from '../leveling/leveling.module';
 
 import { WelcomeService } from './welcome.service';
 import { WelcomeController } from './welcome.controller';
@@ -26,11 +30,13 @@ import { DashboardModule } from '../dashboard/dashboard.module';
       GoodbyeConfig,
       GoodbyeTemplate,
       GuildMemberSeen,
+      ServerGoal,
     ]),
     DashboardModule,
+    LevelingModule,
   ],
-  controllers: [WelcomeController],
-  providers: [WelcomeService, WelcomeListeners, ImageRendererService],
+  controllers: [WelcomeController, GoalsController],
+  providers: [WelcomeService, WelcomeListeners, ImageRendererService, GoalsService],
   exports: [WelcomeService],
 })
 export class WelcomeModule {}

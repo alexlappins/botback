@@ -11,6 +11,7 @@ import { PremiumService } from '../premium/premium.service';
 import { resolveVariables } from './variable-resolver';
 import type { WelcomeTemplate } from './entities/welcome-template.entity';
 import type { GoodbyeTemplate } from './entities/goodbye-template.entity';
+import { GoalsService, isCustomWelcomeImage } from './goals.service';
 
 @Injectable()
 export class WelcomeListeners {
@@ -22,7 +23,22 @@ export class WelcomeListeners {
     private readonly premium: PremiumService,
     private readonly personalization: BotPersonalizationService,
     private readonly securityBridge: SecurityBridge,
+    private readonly goals: GoalsService,
   ) {}
+
+  /**
+   * Ticket or the old configurable image? Free servers always had the stock
+   * image, so they get the ticket; a Premium owner's own design is kept.
+   */
+  private async useTicket(guildId: string, variant: Parameters<typeof isCustomWelcomeImage>[0], premium: boolean): Promise<boolean> {
+    const style = await this.goals
+      .get(guildId)
+      .then((g) => g.welcomeCardStyle)
+      .catch(() => 'auto' as const);
+    if (style === 'ticket') return true;
+    if (style === 'classic') return false;
+    return !premium || !isCustomWelcomeImage(variant);
+  }
 
   @On('guildMemberAdd')
   async onMemberAdd(
@@ -58,11 +74,23 @@ export class WelcomeListeners {
       if (variant.imageEnabled) {
         // premium=false → stock template + watermark (TZ v2.1 §5); custom
         // settings stay stored and re-apply automatically on renewal.
-        const buf = await this.renderer.render(
-          variant,
-          { user: member.user, member, guild: member.guild },
-          { premium },
-        );
+        let buf: Buffer | null = null;
+        if (await this.useTicket(member.guild.id, variant, premium)) {
+          // Any ticket failure falls back to the old image below.
+          buf = await this.goals
+            .renderWelcomeTicket(member, { returning, watermark: !premium })
+            .catch((e: Error) => {
+              this.logger.warn(`Welcome ticket failed, using classic image: ${e.message}`);
+              return null;
+            });
+        }
+        if (!buf) {
+          buf = await this.renderer.render(
+            variant,
+            { user: member.user, member, guild: member.guild },
+            { premium },
+          );
+        }
         if (buf) files.push(new AttachmentBuilder(buf, { name: 'welcome.png' }));
       }
       const plain = attachmentFor(variant.attachmentUrl);
@@ -129,11 +157,20 @@ export class WelcomeListeners {
       });
       const files: AttachmentBuilder[] = [];
       if (variant.imageEnabled) {
-        const buf = await this.renderer.render(variant, {
-          user: member.user,
-          member: member.partial ? null : member,
-          guild: member.guild,
-        });
+        let buf: Buffer | null = null;
+        if (await this.useTicket(member.guild.id, variant, true)) {
+          buf = await this.goals.renderGoodbyeTicket(member, member.user).catch((e: Error) => {
+            this.logger.warn(`Goodbye ticket failed, using classic image: ${e.message}`);
+            return null;
+          });
+        }
+        if (!buf) {
+          buf = await this.renderer.render(variant, {
+            user: member.user,
+            member: member.partial ? null : member,
+            guild: member.guild,
+          });
+        }
         if (buf) files.push(new AttachmentBuilder(buf, { name: 'goodbye.png' }));
       }
       const plainGoodbye = attachmentFor(variant.attachmentUrl);

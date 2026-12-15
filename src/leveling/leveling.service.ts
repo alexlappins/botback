@@ -152,6 +152,17 @@ export class LevelingService {
 
   // ── Settings / tiers (auto-seed on first read) ─────────
 
+  /** Tiers as stored, lowest first — never seeds defaults. */
+  async peekTiers(serverId: string): Promise<ServerTier[]> {
+    const tiers = await this.tierRepo.find({ where: { serverId } });
+    return tiers.sort((a, b) => a.startLevel - b.startLevel);
+  }
+
+  /** A member's XP row if it exists — never creates one. */
+  async peekXp(serverId: string, discordId: string): Promise<UserXp | null> {
+    return this.xpRepo.findOne({ where: { serverId, discordId } });
+  }
+
   /** Read-only settings lookup — never creates the row (used by cards outside leveling). */
   async peekSettings(serverId: string): Promise<ServerLevelingSettings | null> {
     return this.settingsRepo.findOne({ where: { serverId } });
