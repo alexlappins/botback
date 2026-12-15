@@ -1,6 +1,13 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Client, type Guild, type GuildMember } from 'discord.js';
+import {
+  AttachmentBuilder,
+  Client,
+  PermissionFlagsBits,
+  type Guild,
+  type GuildMember,
+  type GuildTextBasedChannel,
+} from 'discord.js';
 import { In, Repository } from 'typeorm';
 
 import { LogEvent } from '../logs/entities/log-event.entity';
@@ -9,6 +16,7 @@ import { BotPersonalizationService } from '../personalization/bot-personalizatio
 import { PremiumService } from '../premium/premium.service';
 import { RankCardCacheService } from './rank-card-cache.service';
 import { RankCardRendererService, buildRankCardData } from './rank-card-renderer.service';
+import type { LeaderboardEntry } from './leaderboard-card-renderer';
 import { IgnoredUser } from './entities/ignored-user.entity';
 import { NoXpChannel } from './entities/no-xp-channel.entity';
 import { NoXpRole } from './entities/no-xp-role.entity';
@@ -98,13 +106,8 @@ export class LevelingService {
     const totalMembers = await this.xpRepo.count({ where: { serverId: args.serverId } });
     const settings = await this.getSettings(args.serverId);
 
-    // Extras only the sheet card shows — skipped entirely for the classic card.
-    let nextTier: ServerTier | null = null;
-    let rival: { name: string; xpGap: number } | null = null;
-    if (settings.rankCardStyle === 'sheet') {
-      nextTier = tiers.find((t) => t.startLevel > xp.level) ?? null;
-      rival = await this.rivalAbove(args.serverId, BigInt(xp.totalXp), args.resolveName).catch(() => null);
-    }
+    const nextTier: ServerTier | null = tiers.find((t) => t.startLevel > xp.level) ?? null;
+    const rival = await this.rivalAbove(args.serverId, BigInt(xp.totalXp), args.resolveName).catch(() => null);
 
     const png = await this.rankCardRenderer.render(
       buildRankCardData({
@@ -363,9 +366,31 @@ export class LevelingService {
     });
     if (!content.trim()) return;
 
+    // Card image attached to the text. Any failure here (render, missing
+    // "Attach Files" permission, upload error) falls back to the plain text
+    // message, exactly as it was sent before the cards existed.
+    const png = await this.rankCardRenderer
+      .renderLevelup(
+        {
+          username: member.user.username,
+          avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }),
+          newLevel: result.newLevel,
+          newTier: result.newTier ? { name: result.newTier.name, color: result.newTier.color } : null,
+          oldTier: result.oldTier ? { name: result.oldTier.name, color: result.oldTier.color } : null,
+          tierChanged: result.tierChanged,
+        },
+        settings,
+      )
+      .catch(() => null);
+    const files = png ? [new AttachmentBuilder(png, { name: 'level-up.png' })] : [];
+
     if (settings.levelupChannelId === 'dm') {
       try {
-        await member.send({ content });
+        if (files.length) {
+          await member.send({ content, files }).catch(() => member.send({ content }));
+        } else {
+          await member.send({ content });
+        }
       } catch {
         // user has DMs disabled — silent fail
       }
@@ -373,10 +398,24 @@ export class LevelingService {
     }
     const channel = guild.channels.cache.get(settings.levelupChannelId);
     if (channel?.isTextBased()) {
+      const me = guild.members.me;
+      const canAttach =
+        files.length > 0 &&
+        (!me || ((channel as GuildTextBasedChannel).permissionsFor(me)?.has(PermissionFlagsBits.AttachFiles) ?? true));
       // Personalized identity on premium (TZ §8.2), plain bot send otherwise.
-      await this.personalization
-        .sendBotMessage(guild, channel as never, { content })
-        .catch((e) => this.logger.warn(`Level-up message failed: ${(e as Error).message}`));
+      const send = (payload: { content: string; files?: AttachmentBuilder[] }) =>
+        this.personalization.sendBotMessage(guild, channel as never, payload);
+      try {
+        await send(canAttach ? { content, files } : { content });
+      } catch (e) {
+        if (!canAttach) {
+          this.logger.warn(`Level-up message failed: ${(e as Error).message}`);
+        } else {
+          await send({ content }).catch((e2) =>
+            this.logger.warn(`Level-up message failed: ${(e2 as Error).message}`),
+          );
+        }
+      }
     }
   }
 
@@ -482,6 +521,68 @@ export class LevelingService {
       .offset(offset)
       .getMany();
     return rows;
+  }
+
+  /**
+   * Leaderboard as an image (page 1: champion + places 2–10; later pages: ten
+   * rows + the requester's own standing). Returns null when the image cannot
+   * be produced — the caller then shows the text leaderboard instead.
+   */
+  async renderLeaderboardCard(args: {
+    serverId: string;
+    serverName: string;
+    scope: 'all' | 'monthly';
+    page: number;
+    totalPages: number;
+    totalCount: number;
+    rows: UserXp[];
+    offset: number;
+    requesterId: string;
+    resolveMember: (discordId: string) => Promise<{ name: string; avatarUrl: string | null } | null>;
+  }): Promise<Buffer | null> {
+    try {
+      const xpOf = (r: UserXp) => BigInt(args.scope === 'monthly' ? r.monthlyXp : r.totalXp);
+      const toEntry = async (r: UserXp, place: number): Promise<LeaderboardEntry> => {
+        const m = await args.resolveMember(r.discordId).catch(() => null);
+        return {
+          place,
+          name: m?.name ?? 'Unknown member',
+          avatarUrl: m?.avatarUrl ?? null,
+          level: r.level,
+          xp: xpOf(r),
+          isRequester: r.discordId === args.requesterId,
+        };
+      };
+      const entries = await Promise.all(args.rows.map((r, i) => toEntry(r, args.offset + i + 1)));
+
+      let requester = entries.find((e) => e.isRequester) ?? null;
+      if (!requester) {
+        const mine = await this.xpRepo.findOne({
+          where: { serverId: args.serverId, discordId: args.requesterId },
+        });
+        if (mine && xpOf(mine) > 0n) {
+          const place = await this.rankPosition(args.serverId, args.requesterId, args.scope);
+          if (place > 0) requester = await toEntry(mine, place);
+        }
+      }
+
+      const settings = await this.getSettings(args.serverId);
+      return await this.rankCardRenderer.renderLeaderboard(
+        {
+          scope: args.scope,
+          page: args.page,
+          totalPages: args.totalPages,
+          serverName: args.serverName,
+          rankedMembers: args.totalCount,
+          entries,
+          requester,
+        },
+        settings,
+      );
+    } catch (e) {
+      this.logger.warn(`Leaderboard card failed: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /**

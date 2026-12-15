@@ -41,7 +41,7 @@ const CUT = 30;
 const TX = 338; // text column left
 const RIGHT = 952; // content right edge
 
-interface Theme {
+export interface Theme {
   family: string;
   ink: string;
   sub: string;
@@ -66,11 +66,11 @@ export async function renderRankSheet(
   ensureCardFonts();
   const canvas = createCanvas(SHEET_W, SHEET_H);
   const c = canvas.getContext('2d');
-  const t = buildTheme(data, style);
+  const t = buildTheme(style, data.tier?.color);
 
-  await drawBackground(c, style, load);
-  drawPanel(c, t);
-  await drawAvatar(c, t, data, load);
+  await drawBackground(c, style, load, SHEET_W, SHEET_H);
+  drawPanel(c, t, PX, PY, PW, PH, CUT, true);
+  await drawAvatar(c, t, 184, 200, 100, data.avatarUrl, data.username, load);
   drawHeader(c, t, data);
   drawPennant(c, t, data);
   drawExperience(c, t, data);
@@ -79,7 +79,7 @@ export async function renderRankSheet(
   return canvas.toBuffer('image/png');
 }
 
-function buildTheme(data: RankCardData, style: RankCardStyle): Theme {
+export function buildTheme(style: RankCardStyle, tierColor?: string | null): Theme {
   const bg = parseColor(style.rankBgColor, { r: 26, g: 26, b: 26 });
   // The panel is always dark glass, whatever the server's background colour:
   // a light page colour is pulled down so light text stays readable on it.
@@ -87,7 +87,7 @@ function buildTheme(data: RankCardData, style: RankCardStyle): Theme {
   const onPanel = (v: Rgb, minLum: number): Rgb => (luminance(v) < minLum ? mix(v, WHITE, 0.55) : v);
   const acc = onPanel(parseColor(style.rankAccentColor, { r: 139, g: 92, b: 246 }), 0.22);
   const acc2 = onPanel(parseColor(style.rankProgressColor, acc), 0.22);
-  const rank = onPanel(parseColor(data.tier?.color, acc), 0.22);
+  const rank = onPanel(parseColor(tierColor, acc), 0.22);
   const ink = parseColor(style.rankPrimaryTextColor, WHITE);
   const sub = parseColor(style.rankSecondaryTextColor, { r: 176, g: 176, b: 176 });
   return {
@@ -106,27 +106,42 @@ function buildTheme(data: RankCardData, style: RankCardStyle): Theme {
   };
 }
 
-async function drawBackground(c: SKRSContext2D, style: RankCardStyle, load: ImageLoader): Promise<void> {
+export async function drawBackground(
+  c: SKRSContext2D,
+  style: RankCardStyle,
+  load: ImageLoader,
+  W: number,
+  H: number,
+): Promise<void> {
   c.fillStyle = css(parseColor(style.rankBgColor, { r: 26, g: 26, b: 26 }));
-  c.fillRect(0, 0, SHEET_W, SHEET_H);
+  c.fillRect(0, 0, W, H);
   if (style.rankBgImageUrl) {
     const img = await load(style.rankBgImageUrl);
-    if (img) drawCover(c, img, 0, 0, SHEET_W, SHEET_H);
+    if (img) drawCover(c, img, 0, 0, W, H);
   }
   const opacity = clamp(style.rankOverlayOpacity ?? 40, 0, 100) / 100;
   if (opacity > 0 && style.rankBgImageUrl) {
     // Over artwork the overlay is a light veil — the panel already carries the contrast.
     c.fillStyle = `rgba(0,0,0,${(opacity * 0.5).toFixed(3)})`;
-    c.fillRect(0, 0, SHEET_W, SHEET_H);
+    c.fillRect(0, 0, W, H);
   }
-  const v = c.createRadialGradient(SHEET_W / 2, SHEET_H * 0.45, SHEET_H * 0.55, SHEET_W / 2, SHEET_H * 0.45, SHEET_W * 0.62);
+  const v = c.createRadialGradient(W / 2, H * 0.45, H * 0.55, W / 2, H * 0.45, W * 0.62);
   v.addColorStop(0, 'rgba(0,0,0,0)');
   v.addColorStop(1, 'rgba(0,0,0,0.5)');
   c.fillStyle = v;
-  c.fillRect(0, 0, SHEET_W, SHEET_H);
+  c.fillRect(0, 0, W, H);
 }
 
-function drawPanel(c: SKRSContext2D, t: Theme): void {
+export function drawPanel(
+  c: SKRSContext2D,
+  t: Theme,
+  PX: number,
+  PY: number,
+  PW: number,
+  PH: number,
+  CUT: number,
+  deco: boolean,
+): void {
   // Drop shadow + face
   c.save();
   c.shadowColor = 'rgba(0,0,0,0.5)';
@@ -160,7 +175,8 @@ function drawPanel(c: SKRSContext2D, t: Theme): void {
   c.lineWidth = 1.5;
   c.stroke();
 
-  // Accent line + corner brackets
+  if (!deco) return;
+  // Accent line + corner brackets (laid out for the 944×320 panel)
   const lg = c.createLinearGradient(84, 0, 384, 0);
   lg.addColorStop(0, css(t.acc));
   lg.addColorStop(1, css(t.acc, 0));
@@ -178,17 +194,26 @@ function drawPanel(c: SKRSContext2D, t: Theme): void {
   c.stroke();
 }
 
-async function drawAvatar(c: SKRSContext2D, t: Theme, data: RankCardData, load: ImageLoader): Promise<void> {
-  const cx = 184;
-  const cy = 200;
-  const r = 100;
+export async function drawAvatar(
+  c: SKRSContext2D,
+  t: Theme,
+  cx: number,
+  cy: number,
+  r: number,
+  avatarUrl: string | null | undefined,
+  username: string,
+  load: ImageLoader,
+  ringColor?: Rgb,
+): Promise<void> {
+  const k = r / 100;
+  const ringC = ringColor ?? t.rank;
 
   // Glow + ring in the rank colour with two highlights
   c.save();
-  c.shadowColor = css(t.rank, 0.9);
-  c.shadowBlur = 30;
+  c.shadowColor = css(ringC, 0.9);
+  c.shadowBlur = 30 * k;
   const ring = c.createConicGradient(-Math.PI / 2, cx, cy);
-  const rc = css(t.rank);
+  const rc = css(ringC);
   ring.addColorStop(0, rc);
   ring.addColorStop(0.12, '#ffffff');
   ring.addColorStop(0.25, rc);
@@ -198,16 +223,16 @@ async function drawAvatar(c: SKRSContext2D, t: Theme, data: RankCardData, load: 
   ring.addColorStop(1, rc);
   c.fillStyle = ring;
   c.beginPath();
-  c.arc(cx, cy, r + 14, 0, Math.PI * 2);
+  c.arc(cx, cy, r + Math.max(5, 14 * k), 0, Math.PI * 2);
   c.fill();
   c.restore();
 
   c.fillStyle = css(t.gap);
   c.beginPath();
-  c.arc(cx, cy, r + 5, 0, Math.PI * 2);
+  c.arc(cx, cy, r + Math.max(2, 5 * k), 0, Math.PI * 2);
   c.fill();
 
-  const img = data.avatarUrl ? await load(data.avatarUrl) : null;
+  const img = avatarUrl ? await load(avatarUrl) : null;
   c.save();
   c.beginPath();
   c.arc(cx, cy, r, 0, Math.PI * 2);
@@ -217,20 +242,20 @@ async function drawAvatar(c: SKRSContext2D, t: Theme, data: RankCardData, load: 
     drawCover(c, img, cx - r, cy - r, r * 2, r * 2);
   } else {
     const g = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-    g.addColorStop(0, css(mix(t.rank, WHITE, 0.25)));
+    g.addColorStop(0, css(mix(ringC, WHITE, 0.25)));
     g.addColorStop(1, css(mix(t.acc, BLACK, 0.15)));
     c.fillStyle = g;
     c.fillRect(cx - r, cy - r, r * 2, r * 2);
     c.fillStyle = '#ffffff';
-    setFont(c, 700, 92, t.family);
+    setFont(c, 700, Math.round(92 * k), t.family);
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(Array.from(cleanName(data.username, '?'))[0].toUpperCase(), cx, cy + 4);
+    c.fillText(Array.from(cleanName(username, '?'))[0].toUpperCase(), cx, cy + 4 * k);
   }
   c.restore();
 }
 
-function softShadow(c: SKRSContext2D): void {
+export function softShadow(c: SKRSContext2D): void {
   c.shadowColor = 'rgba(0,0,0,0.55)';
   c.shadowBlur = 6;
   c.shadowOffsetY = 2;

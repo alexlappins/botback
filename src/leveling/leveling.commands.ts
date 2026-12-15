@@ -241,8 +241,7 @@ export class LevelingPublicCommands {
     await interaction.deferReply();
     const scope: 'all' | 'monthly' = dto.scope === 1 ? 'monthly' : 'all';
     const page = Math.max(1, Math.min(LB_MAX_PAGE, dto.page ?? 1));
-    const payload = await renderLeaderboard(this.leveling, interaction, scope, page);
-    return interaction.editReply(payload as InteractionEditReplyOptions);
+    return sendLeaderboard(this.leveling, interaction, scope, page);
   }
 }
 
@@ -267,8 +266,7 @@ export class LevelingLeaderboardComponents {
     const scope: 'all' | 'monthly' = scopeRaw === 'monthly' ? 'monthly' : 'all';
     const page = Math.max(1, Math.min(LB_MAX_PAGE, Number(pageRaw) || 1));
     await interaction.deferUpdate();
-    const payload = await renderLeaderboard(this.leveling, interaction, scope, page);
-    await interaction.editReply(payload as InteractionEditReplyOptions);
+    await sendLeaderboard(this.leveling, interaction, scope, page);
   }
 }
 
@@ -304,6 +302,7 @@ async function renderLeaderboard(
           ? 'No one is on the monthly leaderboard yet — chat in a bit to earn the first XP!'
           : 'Leaderboard is empty — nobody has earned XP yet.',
       embeds: [],
+      files: [],
       components: [buildLeaderboardRow(scope, page, totalPages)],
     };
   }
@@ -324,6 +323,78 @@ async function renderLeaderboard(
   return {
     embeds: [embed],
     content: '',
+    files: [],
+    components: [buildLeaderboardRow(scope, page, totalPages)],
+  };
+}
+
+/**
+ * Leaderboard as an image with the same buttons. Falls back to the text
+ * embed when the image cannot be rendered or Discord refuses the upload.
+ */
+async function sendLeaderboard(
+  leveling: LevelingService,
+  interaction: ChatInputCommandInteraction | ButtonContext[0],
+  scope: 'all' | 'monthly',
+  page: number,
+): Promise<void> {
+  const image = await renderLeaderboardImage(leveling, interaction, scope, page).catch(() => null);
+  if (image) {
+    try {
+      await interaction.editReply(image as InteractionEditReplyOptions);
+      return;
+    } catch {
+      // fall through to the text version
+    }
+  }
+  const payload = await renderLeaderboard(leveling, interaction, scope, page);
+  await interaction.editReply(payload as InteractionEditReplyOptions);
+}
+
+async function renderLeaderboardImage(
+  leveling: LevelingService,
+  interaction: ChatInputCommandInteraction | ButtonContext[0],
+  scope: 'all' | 'monthly',
+  page: number,
+): Promise<(InteractionReplyOptions & InteractionEditReplyOptions) | null> {
+  const guild = interaction.guild!;
+  const guildId = interaction.guildId!;
+  const offset = (page - 1) * LB_PAGE_SIZE;
+  const rows = await leveling.leaderboard(guildId, scope, LB_PAGE_SIZE, offset);
+  if (!rows.length) return null; // the text version has the "empty" wording
+  const totalCount = await leveling.leaderboardCount(guildId, scope);
+  const totalPages = Math.max(1, Math.min(LB_MAX_PAGE, Math.ceil(totalCount / LB_PAGE_SIZE)));
+
+  const png = await leveling.renderLeaderboardCard({
+    serverId: guildId,
+    serverName: guild.name,
+    scope,
+    page,
+    totalPages,
+    totalCount,
+    rows,
+    offset,
+    requesterId: interaction.user.id,
+    resolveMember: async (id) => {
+      const member = await guild.members.fetch(id).catch(() => null);
+      if (member) {
+        return {
+          name: member.user.username,
+          avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }),
+        };
+      }
+      // Left the server — still show who it was when Discord knows them.
+      const user = await interaction.client.users.fetch(id).catch(() => null);
+      if (!user) return null;
+      return { name: user.username, avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }) };
+    },
+  });
+  if (!png) return null;
+
+  return {
+    content: '',
+    embeds: [],
+    files: [new AttachmentBuilder(png, { name: 'leaderboard.png' })],
     components: [buildLeaderboardRow(scope, page, totalPages)],
   };
 }

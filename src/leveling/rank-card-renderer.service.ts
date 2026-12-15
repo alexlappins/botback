@@ -6,6 +6,8 @@ import type { ServerLevelingSettings } from './entities/server-leveling-settings
 import type { ServerTier } from './entities/server-tier.entity';
 import { levelProgress } from './level-formula';
 import { renderRankSheet } from './rank-sheet-renderer';
+import { type LevelupCardData, renderLevelupCard } from './levelup-card-renderer';
+import { type LeaderboardCardData, renderLeaderboardCard } from './leaderboard-card-renderer';
 
 const CARD_W = 800;
 const CARD_H = 300;
@@ -52,6 +54,26 @@ export class RankCardRendererService {
 
   constructor(private readonly avatars: AvatarCacheService) {}
 
+  /** Level-up / rank-up announcement card (1024×400). Null on any failure. */
+  async renderLevelup(data: LevelupCardData, style: RankCardStyle): Promise<Buffer | null> {
+    try {
+      return await renderLevelupCard(data, style, (url) => this.avatars.get(url));
+    } catch (e) {
+      this.logger.warn(`Level-up card render failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Leaderboard image (1024×600). Null on any failure. */
+  async renderLeaderboard(data: LeaderboardCardData, style: RankCardStyle): Promise<Buffer | null> {
+    try {
+      return await renderLeaderboardCard(data, style, (url) => this.avatars.get(url));
+    } catch (e) {
+      this.logger.warn(`Leaderboard card render failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
   /**
    * Render an 800x300 PNG rank card. Returns null if generation fails — the
    * caller (slash command / preview endpoint) decides whether to fall back to
@@ -59,8 +81,12 @@ export class RankCardRendererService {
    */
   async render(data: RankCardData, style: RankCardStyle): Promise<Buffer | null> {
     try {
-      if (style.rankCardStyle === 'sheet') {
+      // The 1024×400 "character sheet" is the rank card for every server.
+      // The legacy 800×300 drawing below is kept only as a safety net.
+      try {
         return await renderRankSheet(data, style, (url) => this.avatars.get(url));
+      } catch (e) {
+        this.logger.warn(`Rank sheet render failed, using legacy card: ${(e as Error).message}`);
       }
       const canvas = createCanvas(CARD_W, CARD_H);
       const c = canvas.getContext('2d');
