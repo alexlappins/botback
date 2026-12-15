@@ -60,6 +60,17 @@ export class OverviewController {
     }
   }
 
+  @Get('insights')
+  @Header('Cache-Control', 'no-store')
+  async insights(@Param('guildId') guildId: string, @Req() req: Request) {
+    await this.ensureAccess(guildId, req);
+    try {
+      return await this.overview.getInsights(guildId);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+  }
+
   @Get('live')
   @Header('Cache-Control', 'no-store')
   async live(@Param('guildId') guildId: string, @Req() req: Request) {

@@ -78,6 +78,134 @@ export class OverviewService {
     };
   }
 
+  // ── Insights: growth, activity by hour, records ─────────
+  // Read-only and built only from data the bot already stores (join/leave
+  // log, per-day message counters, XP events). Cached for a minute per server.
+  private readonly insightsCache = new Map<string, { at: number; data: Record<string, unknown> }>();
+
+  async getInsights(guildId: string): Promise<Record<string, unknown>> {
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) throw new Error('Bot is not on this server');
+    const hit = this.insightsCache.get(guildId);
+    if (hit && Date.now() - hit.at < 60_000) return hit.data;
+
+    const DAYS = 30;
+    const now = Date.now();
+    const dayKey = (offset: number) => new Date(now - offset * 86_400_000).toISOString().slice(0, 10);
+    const days = Array.from({ length: DAYS }, (_, i) => dayKey(DAYS - 1 - i)); // oldest → today (UTC)
+    const since30 = new Date(`${days[0]}T00:00:00.000Z`);
+    const since7 = new Date(now - 7 * 86_400_000);
+
+    const [flowRows, msgRows, hourRows, topRows] = await Promise.all([
+      this.logRepo
+        .createQueryBuilder('e')
+        .select("to_char(e.created_at, 'YYYY-MM-DD')", 'day')
+        .addSelect('e.kind', 'kind')
+        .addSelect('COUNT(*)', 'n')
+        .where('e.guild_id = :guildId', { guildId })
+        .andWhere('e.kind IN (:...kinds)', { kinds: ['member_join', 'member_leave', 'member_kick'] })
+        .andWhere('e.created_at >= :since', { since: since30 })
+        .groupBy("to_char(e.created_at, 'YYYY-MM-DD')")
+        .addGroupBy('e.kind')
+        .getRawMany<{ day: string; kind: string; n: string }>(),
+      this.messageStatRepo
+        .createQueryBuilder('s')
+        .where('s.guild_id = :guildId', { guildId })
+        .andWhere('s.day IN (:...days)', { days })
+        .getMany(),
+      this.xpLogRepo
+        .createQueryBuilder('x')
+        .select('EXTRACT(DOW FROM x.created_at)::int', 'dow')
+        .addSelect('EXTRACT(HOUR FROM x.created_at)::int', 'hour')
+        .addSelect('COUNT(*)', 'n')
+        .where('x.server_id = :guildId', { guildId })
+        .andWhere('x.event_type IN (:...types)', { types: ['chat', 'voice'] })
+        .andWhere('x.created_at >= :since', { since: since7 })
+        .groupBy('EXTRACT(DOW FROM x.created_at)::int')
+        .addGroupBy('EXTRACT(HOUR FROM x.created_at)::int')
+        .getRawMany<{ dow: number; hour: number; n: string }>(),
+      this.xpLogRepo
+        .createQueryBuilder('x')
+        .select('x.discord_id', 'id')
+        .addSelect('SUM(x.xp_amount)', 'xp')
+        .where('x.server_id = :guildId', { guildId })
+        .andWhere('x.event_type IN (:...types)', { types: ['chat', 'voice', 'watch'] })
+        .andWhere('x.created_at >= :since', { since: since7 })
+        .groupBy('x.discord_id')
+        .orderBy('SUM(x.xp_amount)', 'DESC')
+        .limit(1)
+        .getRawMany<{ id: string; xp: string }>(),
+    ]);
+
+    const joins = new Map<string, number>();
+    const leaves = new Map<string, number>();
+    for (const r of flowRows) {
+      const target = r.kind === 'member_join' ? joins : leaves;
+      target.set(r.day, (target.get(r.day) ?? 0) + Number(r.n));
+    }
+    const msgs = new Map(msgRows.map((r) => [r.day, r.count]));
+
+    // Member count per day, walked back from today's real count using the
+    // join/leave log — an estimate, exact only if the log is complete.
+    const membersByDay: number[] = new Array<number>(DAYS).fill(0);
+    let running = guild.memberCount;
+    for (let i = DAYS - 1; i >= 0; i--) {
+      membersByDay[i] = Math.max(0, running);
+      running = running - (joins.get(days[i]) ?? 0) + (leaves.get(days[i]) ?? 0);
+    }
+    const growth = days.map((day, i) => ({
+      day,
+      members: membersByDay[i],
+      joins: joins.get(day) ?? 0,
+      leaves: leaves.get(day) ?? 0,
+      messages: msgs.get(day) ?? 0,
+    }));
+
+    // 7×24 activity grid in UTC (rows: Sunday..Saturday); the client shifts it
+    // to the viewer's time zone. Counts are XP events, i.e. "active moments".
+    const hours: number[][] = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
+    for (const r of hourRows) {
+      const d = Number(r.dow);
+      const h = Number(r.hour);
+      if (d >= 0 && d < 7 && h >= 0 && h < 24) hours[d][h] = Number(r.n);
+    }
+
+    const week = growth.slice(-7);
+    const best = <T extends { day: string }>(rows: T[], pick: (r: T) => number) => {
+      let top: T | null = null;
+      for (const r of rows) if (pick(r) > 0 && (!top || pick(r) > pick(top))) top = r;
+      return top ? { day: top.day, count: pick(top) } : null;
+    };
+    let topMember: { id: string; tag: string; avatarUrl: string | null; xp: number } | null = null;
+    if (topRows[0] && Number(topRows[0].xp) > 0) {
+      const id = topRows[0].id;
+      const user =
+        guild.members.cache.get(id)?.user ??
+        this.client.users.cache.get(id) ??
+        (await this.client.users.fetch(id).catch(() => null));
+      topMember = {
+        id,
+        tag: user?.username ?? id,
+        avatarUrl: user?.displayAvatarURL({ size: 64 }) ?? null,
+        xp: Number(topRows[0].xp),
+      };
+    }
+
+    const data = {
+      growth,
+      hours,
+      records: {
+        bestMessageDay: best(week, (r) => r.messages),
+        bestJoinDay: best(week, (r) => r.joins),
+        topMember,
+      },
+      generatedAt: new Date(now).toISOString(),
+    };
+    this.insightsCache.set(guildId, { at: now, data });
+    if (this.insightsCache.size > 500) this.insightsCache.clear();
+    return data;
+  }
+
   /** Lightweight endpoint polled every 10s (online + live badge). */
   liveStats(guildId: string): { online: number; voice: number } {
     const guild = this.client.guilds.cache.get(guildId);
