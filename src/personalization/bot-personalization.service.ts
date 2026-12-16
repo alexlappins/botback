@@ -89,7 +89,8 @@ export class BotPersonalizationService {
       try {
         await wc.send({
           username: identity.name,
-          avatarURL: identity.avatarUrl ?? undefined,
+          // No own avatar → keep the Level UP face instead of Discord's default webhook picture.
+          avatarURL: identity.avatarUrl ?? this.client.user?.displayAvatarURL({ extension: 'png', size: 256 }) ?? undefined,
           content: payload.content || undefined,
           embeds: (payload.embeds ?? []) as never,
           components: (payload.components ?? []) as never,
