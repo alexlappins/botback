@@ -6,6 +6,7 @@ import { MoreThan, Repository } from 'typeorm';
 
 import { DEFAULT_CARD_STYLE } from '../cards/card-style';
 import { UserXp } from '../leveling/entities/user-xp.entity';
+import { XpEventLog } from '../leveling/entities/xp-event-log.entity';
 import { LevelingService } from '../leveling/leveling.service';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
@@ -59,6 +60,12 @@ export interface GoalInput {
   onTicket?: unknown;
   afterReach?: unknown;
   manualValue?: unknown;
+  rewardNote?: unknown;
+  topRoleId?: unknown;
+  topCount?: unknown;
+  xpGift?: unknown;
+  /** Preview only: draw an existing goal with its real progress. */
+  id?: unknown;
 }
 
 function int(v: unknown, min: number, max: number, fallback: number): number {
@@ -75,9 +82,18 @@ export function goalValue(goal: Goal, c: GuildCounters): number {
   return Math.max(0, Math.floor(raw - Number(goal.baseline)));
 }
 
-export function rewardText(goal: Pick<Goal, 'rewardMultiplier' | 'rewardDays'>): string {
-  return goal.rewardMultiplier > 1 && goal.rewardDays > 0 ? `${goal.rewardMultiplier}× XP · ${days(goal.rewardDays)}` : '—';
+/** Text of the REWARD tile: the owner's own words first, then the boost, then the XP gift. */
+export function rewardText(goal: Pick<Goal, 'rewardMultiplier' | 'rewardDays'> & Partial<Pick<Goal, 'rewardNote' | 'xpGift'>>): string {
+  if (goal.rewardNote?.trim()) return goal.rewardNote.trim();
+  if (goal.rewardMultiplier > 1 && goal.rewardDays > 0) return `${goal.rewardMultiplier}× XP · ${days(goal.rewardDays)}`;
+  if ((goal.xpGift ?? 0) > 0) return `+${goal.xpGift} XP each`;
+  return '—';
 }
+
+/** Goal types counted together by everyone (no single "closer"): these can reward their top contributors. */
+export const ACTIVITY: GoalType[] = ['messages', 'voice', 'xp'];
+const MAX_GIFT = 100_000;
+const MAX_GIFT_MEMBERS = 5_000;
 
 export function goalView(goal: Goal, c: GuildCounters, now = Date.now()): GoalView {
   let deadlineText = 'no deadline';
@@ -107,6 +123,7 @@ export class GoalsEngine implements OnModuleInit {
   constructor(
     @InjectRepository(Goal) private readonly goalRepo: Repository<Goal>,
     @InjectRepository(UserXp) private readonly xpRepo: Repository<UserXp>,
+    @InjectRepository(XpEventLog) private readonly eventRepo: Repository<XpEventLog>,
     @Inject(Client) private readonly client: Client,
     private readonly leveling: LevelingService,
     private readonly premium: PremiumService,
@@ -177,6 +194,10 @@ export class GoalsEngine implements OnModuleInit {
     if (input.onTicket !== undefined) out.onTicket = input.onTicket === true;
     if (input.afterReach !== undefined) out.afterReach = input.afterReach === 'finish' ? 'finish' : 'repeat';
     if (input.manualValue !== undefined) out.manualValue = String(int(input.manualValue, 0, MAX_TARGET, 0));
+    if (input.rewardNote !== undefined) out.rewardNote = (typeof input.rewardNote === 'string' ? input.rewardNote : '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+    if (input.topRoleId !== undefined) out.topRoleId = snowflake(input.topRoleId);
+    if (input.topCount !== undefined) out.topCount = int(input.topCount, 1, 10, 3);
+    if (input.xpGift !== undefined) out.xpGift = int(input.xpGift, 0, MAX_GIFT, 0);
     return out;
   }
 
@@ -189,6 +210,7 @@ export class GoalsEngine implements OnModuleInit {
     const raw = type === 'manual' ? 0 : c[type];
     const baseline = ABSOLUTE.includes(type) || type === 'manual' || fromZero ? 0 : raw;
     const startValue = Math.max(0, raw - baseline);
+    if (!ACTIVITY.includes(type)) patch.topRoleId = null;
     const goal = this.goalRepo.create({
       ...patch,
       guildId: guild.id,
@@ -210,6 +232,7 @@ export class GoalsEngine implements OnModuleInit {
     const goal = await this.goalRepo.findOne({ where: { id, guildId, status: 'active' } });
     if (!goal) return null;
     const patch = this.clean(input, goal);
+    if (!ACTIVITY.includes(goal.type)) delete patch.topRoleId;
     if (patch.target !== undefined && !ABSOLUTE.includes(goal.type)) patch.step = patch.target;
     Object.assign(goal, patch);
     const saved = await this.goalRepo.save(goal);
@@ -327,6 +350,14 @@ export class GoalsEngine implements OnModuleInit {
         this.logger.warn(`Goal closer role in ${guild.id}: ${e.message}`),
       );
     }
+    const top = await this.rewardTop(guild, goal, now).catch((e: Error) => {
+      this.logger.warn(`Goal top role in ${guild.id}: ${e.message}`);
+      return [] as string[];
+    });
+    if (goal.xpGift > 0) {
+      // Runs in the background: a big server must not hold up the announcement.
+      void this.giveXp(guild.id, goal, now).catch((e: Error) => this.logger.warn(`Goal XP gift in ${guild.id}: ${e.message}`));
+    }
 
     // Next lap
     let next: Goal | null = null;
@@ -352,6 +383,10 @@ export class GoalsEngine implements OnModuleInit {
           rewardMultiplier: goal.rewardMultiplier,
           rewardDays: goal.rewardDays,
           closerRoleId: goal.closerRoleId,
+          rewardNote: goal.rewardNote,
+          topRoleId: goal.topRoleId,
+          topCount: goal.topCount,
+          xpGift: goal.xpGift,
           channelId: goal.channelId,
           announceMilestones: goal.announceMilestones,
           announceReached: goal.announceReached,
@@ -383,8 +418,60 @@ export class GoalsEngine implements OnModuleInit {
         nextTarget: next ? Number(next.target) : null,
         tookText: days(took),
       });
-      await this.post(guild, goal.channelId, png, 'goal-reached.png', '🎉');
+      const topLine = top.length ? `\n🏆 Top contributors: ${top.join(', ')}` : '';
+      await this.post(guild, goal.channelId, png, 'goal-reached.png', `🎉${topLine}`);
     }
+  }
+
+  /** Members active while the goal ran, most active first (by what the goal counts). */
+  private async contributors(guildId: string, goal: Goal, until: Date, limit: number): Promise<string[]> {
+    const what =
+      goal.type === 'messages'
+        ? `COUNT(*) FILTER (WHERE event_type = 'chat')`
+        : goal.type === 'voice'
+          ? `COUNT(*) FILTER (WHERE event_type = 'voice')`
+          : `COALESCE(SUM(xp_amount) FILTER (WHERE event_type IN ('chat', 'voice', 'watch') AND xp_amount > 0), 0)`;
+    const rows: { id: string; score: string }[] = await this.eventRepo.query(
+      `SELECT discord_id AS id, ${what} AS score
+         FROM xp_events_log
+        WHERE server_id = $1 AND created_at >= $2 AND created_at <= $3
+        GROUP BY discord_id
+        ORDER BY score DESC
+        LIMIT $4`,
+      [guildId, goal.createdAt, until, limit],
+    );
+    return rows.filter((r) => Number(r.score) > 0).map((r) => r.id);
+  }
+
+  /** Gives the top role to the N most active members of an activity goal; returns their names. */
+  private async rewardTop(guild: Guild, goal: Goal, until: Date): Promise<string[]> {
+    if (!goal.topRoleId || !ACTIVITY.includes(goal.type)) return [];
+    const ids = await this.contributors(guild.id, goal, until, Math.min(10, Math.max(1, goal.topCount || 3)));
+    const names: string[] = [];
+    for (const id of ids) {
+      const m = await guild.members.fetch(id).catch(() => null);
+      if (!m || m.user.bot) continue;
+      await m.roles.add(goal.topRoleId).catch((e: Error) => this.logger.warn(`Goal top role for ${id} in ${guild.id}: ${e.message}`));
+      names.push(m.displayName.slice(0, 32));
+    }
+    return names;
+  }
+
+  /** Quiet XP gift to everyone active while the goal ran: no level-up messages, no boost on top. */
+  private async giveXp(guildId: string, goal: Goal, until: Date): Promise<void> {
+    const amount = Math.min(MAX_GIFT, Math.max(0, goal.xpGift));
+    if (!amount) return;
+    const rows: { id: string }[] = await this.eventRepo.query(
+      `SELECT DISTINCT discord_id AS id
+         FROM xp_events_log
+        WHERE server_id = $1 AND event_type IN ('chat', 'voice', 'watch') AND created_at >= $2 AND created_at <= $3
+        LIMIT $4`,
+      [guildId, goal.createdAt, until, MAX_GIFT_MEMBERS],
+    );
+    for (const r of rows) {
+      await this.leveling.awardXp(guildId, r.id, amount, 'goal_gift').catch((e: Error) => this.logger.warn(`Goal gift for ${r.id}: ${e.message}`));
+    }
+    this.logger.log(`Goal "${goal.name}" in ${guildId}: gave ${amount} XP to ${rows.length} members`);
   }
 
   private async post(guild: Guild, channelId: string | null, png: Buffer, name: string, content?: string): Promise<void> {
@@ -488,8 +575,14 @@ export class GoalsEngine implements OnModuleInit {
     const c = await this.counters(guild);
     const p = this.clean({ name: '', target: 100, deadlineDays: 0, rewardMultiplier: 1, rewardDays: 0, ...input }, {});
     const raw = type === 'manual' ? Number(p.manualValue ?? 0) : c[type];
+    const saved =
+      typeof input.id === 'string' && /^[0-9a-f-]{36}$/i.test(input.id)
+        ? await this.goalRepo.findOne({ where: { id: input.id, guildId: guild.id } })
+        : null;
     const relative = !ABSOLUTE.includes(type) && type !== 'manual' && input.countFrom !== 'zero';
-    const fake = { ...p, type, baseline: relative ? String(raw) : '0', manualValue: String(raw), createdAt: new Date() } as Goal;
+    // An existing goal keeps its real starting point, so the preview shows its real progress.
+    const baseline = saved && saved.type === type ? saved.baseline : relative ? String(raw) : '0';
+    const fake = { ...p, type, baseline, manualValue: String(raw), createdAt: saved?.createdAt ?? new Date() } as Goal;
     return renderGoalCard(goalView(fake, c), await this.style(guild.id));
   }
 

@@ -269,7 +269,8 @@ export class LevelingService {
 
   /** Earned XP only — admin grants/removals and negative amounts are never multiplied. */
   private applyXpBoost(serverId: string, amount: number, eventType: XpEventType): number {
-    if (amount <= 0 || String(eventType).startsWith('admin')) return amount;
+    // Admin edits and goal gifts are exact amounts: a running boost never multiplies them.
+    if (amount <= 0 || String(eventType).startsWith('admin') || eventType === 'goal_gift') return amount;
     const b = this.getXpBoost(serverId);
     return b ? amount * b.multiplier : amount;
   }

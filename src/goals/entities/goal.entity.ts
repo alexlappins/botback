@@ -54,6 +54,21 @@ export class Goal {
   @Column({ name: 'closer_role_id', type: 'varchar', length: 32, nullable: true })
   closerRoleId: string | null;
 
+  /** Own reward in words ("12-hour stream"): shown on the cards, handed out by the owner. */
+  @Column({ name: 'reward_note', type: 'varchar', length: 60, nullable: true })
+  rewardNote: string | null;
+
+  /** Activity goals: role for the N members who did the most for the goal. */
+  @Column({ name: 'top_role_id', type: 'varchar', length: 32, nullable: true })
+  topRoleId: string | null;
+
+  @Column({ name: 'top_count', type: 'int', default: 3 })
+  topCount: number;
+
+  /** One-off XP given quietly to everyone who was active while the goal ran. */
+  @Column({ name: 'xp_gift', type: 'int', default: 0 })
+  xpGift: number;
+
   // ── Where it shows ──
   @Column({ name: 'channel_id', type: 'varchar', length: 32, nullable: true })
   channelId: string | null;
