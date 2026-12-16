@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Client, TextChannel, ButtonStyle, AttachmentBuilder } from 'discord.js';
+import type { Guild } from 'discord.js';
 
 import { CustomerGuard } from '../auth/customer.guard';
 import { SessionGuard } from '../auth/session.guard';
@@ -32,6 +33,8 @@ import { resolveVariables, SUPPORTED_VARIABLES } from './variable-resolver';
 import { ImageRendererService } from './image-renderer.service';
 import { PremiumService } from '../premium/premium.service';
 import type { ImageTextBlock } from './image-config.types';
+import { GoalsService, isCustomWelcomeImage } from './goals.service';
+import { isGif } from '../cards/ticket-animation';
 
 interface PreviewImageBody extends VariantImageFields {
   sampleText?: string;
@@ -46,7 +49,40 @@ export class WelcomeController {
     private readonly renderer: ImageRendererService,
     private readonly guilds: GuildsService,
     private readonly premium: PremiumService,
+    private readonly goals: GoalsService,
   ) {}
+
+  /**
+   * The picture a test message carries: the same choice a real join makes
+   * (ticket or the owner's own image), drawn through the side-effect-free
+   * preview path so a test never claims a goal or counts a return.
+   * Null = let the caller fall back to the classic image.
+   */
+  private async testTicket(
+    guild: Guild,
+    variant: Parameters<typeof isCustomWelcomeImage>[0],
+    who: { username: string; avatarUrl: string | null },
+    state: 'normal' | 'back' | 'bye',
+  ): Promise<Buffer | null> {
+    try {
+      const goal = await this.goals.get(guild.id);
+      const premium = state === 'bye' ? true : await this.premium.isPremium(guild.id);
+      const ticket =
+        goal.welcomeCardStyle === 'ticket' ||
+        (goal.welcomeCardStyle !== 'classic' && (!premium || !isCustomWelcomeImage(variant)));
+      if (!ticket) return null;
+      return await this.goals.renderPreview(guild.id, goal, {
+        state,
+        serverName: guild.name,
+        memberCount: Math.max(1, guild.memberCount ?? 1),
+        boosts: guild.premiumSubscriptionCount ?? 0,
+        username: who.username,
+        avatarUrl: who.avatarUrl,
+      });
+    } catch {
+      return null;
+    }
+  }
 
   private async ensureAccess(guildId: string, req: Request): Promise<void> {
     const user = (req as Request & { user: SessionUser }).user;
@@ -141,12 +177,19 @@ export class WelcomeController {
     const components = buildLinkButtons(variant.buttonsConfig);
     const files: AttachmentBuilder[] = [];
     if (variant.imageEnabled) {
-      const buf = await this.renderer.render(variant, {
-        user: member.user,
-        member,
-        guild,
-      });
-      if (buf) files.push(new AttachmentBuilder(buf, { name: 'welcome.png' }));
+      const buf =
+        (await this.testTicket(
+          guild,
+          variant,
+          { username: member.user.username, avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }) },
+          variant.role === 'returning_member' ? 'back' : 'normal',
+        )) ??
+        (await this.renderer.render(variant, {
+          user: member.user,
+          member,
+          guild,
+        }));
+      if (buf) files.push(new AttachmentBuilder(buf, { name: isGif(buf) ? 'welcome.gif' : 'welcome.png' }));
     }
     if (variant.attachmentUrl) {
       const ext = /\.(gif|png|jpe?g|webp)$/i.exec(variant.attachmentUrl.split('?')[0])?.[1]?.toLowerCase() ?? 'png';
@@ -256,8 +299,18 @@ export class WelcomeController {
     const resolved = resolveVariables(variant.text, { user: userObj, member, guild });
     const files: AttachmentBuilder[] = [];
     if (variant.imageEnabled) {
-      const buf = await this.renderer.render(variant, { user: userObj, member, guild });
+      const buf =
+        (await this.testTicket(
+          guild,
+          variant,
+          { username: userObj.username, avatarUrl: userObj.displayAvatarURL({ extension: 'png', size: 256 }) },
+          'bye',
+        )) ?? (await this.renderer.render(variant, { user: userObj, member, guild }));
       if (buf) files.push(new AttachmentBuilder(buf, { name: 'goodbye.png' }));
+    }
+    if (variant.attachmentUrl) {
+      const ext = /\.(gif|png|jpe?g|webp)$/i.exec(variant.attachmentUrl.split('?')[0])?.[1]?.toLowerCase() ?? 'png';
+      files.push(new AttachmentBuilder(variant.attachmentUrl, { name: `welcome.${ext}` }));
     }
     const messageContent = pickContentByMode(variant.imageSendMode, resolved, files.length > 0);
 
