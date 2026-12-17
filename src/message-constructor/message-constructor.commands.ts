@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PermissionFlagsBits } from 'discord.js';
 import { Context, Options, SlashCommand } from 'necord';
 import type { SlashCommandContext } from 'necord';
 import { EmbedBuilder } from 'discord.js';
@@ -9,11 +10,15 @@ export class MessageConstructorCommands {
   @SlashCommand({
     name: 'post',
     description: 'Post a formatted message as the bot (message constructor)',
+    defaultMemberPermissions: PermissionFlagsBits.ManageGuild,
   })
   async onPost(
     @Context() [interaction]: SlashCommandContext,
     @Options() dto: PostMessageDto,
   ) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      return interaction.reply({ content: 'You need the Manage Server permission.', ephemeral: true });
+    }
     await interaction.deferReply({ ephemeral: true });
 
     const channel = interaction.guild?.channels.cache.get(dto.channel.id);

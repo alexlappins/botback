@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PermissionFlagsBits } from 'discord.js';
 import {
   Context,
   createCommandGroupDecorator,
@@ -55,6 +56,7 @@ class LogsOffDto {
 const LogsGroup = createCommandGroupDecorator({
   name: 'logs',
   description: 'Configure log channels for server events',
+  defaultMemberPermissions: PermissionFlagsBits.ManageGuild,
 });
 
 @LogsGroup()
@@ -70,6 +72,9 @@ export class LogsCommands {
     @Context() [interaction]: SlashCommandContext,
     @Options() dto: LogsSetDto,
   ) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      return interaction.reply({ content: 'You need the Manage Server permission.', ephemeral: true });
+    }
     await interaction.deferReply({ ephemeral: true });
     const guildId = interaction.guildId;
     if (!guildId) return interaction.editReply({ content: 'Server only.' });
@@ -91,6 +96,9 @@ export class LogsCommands {
     @Context() [interaction]: SlashCommandContext,
     @Options() dto: LogsOffDto,
   ) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      return interaction.reply({ content: 'You need the Manage Server permission.', ephemeral: true });
+    }
     await interaction.deferReply({ ephemeral: true });
     const guildId = interaction.guildId;
     if (!guildId) return interaction.editReply({ content: 'Server only.' });

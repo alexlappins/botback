@@ -6,6 +6,8 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  GuildMember,
+  PermissionFlagsBits,
 } from 'discord.js';
 import { GuildStorageService } from '../common/storage/guild-storage.service';
 import { SetupEmojiRoleDto } from './dto/setup-emoji-role.dto';
@@ -27,6 +29,27 @@ function emojiToKey(emoji: string): string {
   return trimmed;
 }
 
+
+/**
+ * Only people who can manage roles may bind roles, and only roles below their
+ * own highest role (the bot sits high, so without this a moderator could hand
+ * out roles above themselves). The server owner may bind any role.
+ */
+function cannotBind(interaction: SlashCommandContext[0], roleId: string): string | null {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) {
+    return 'You need the Manage Roles permission.';
+  }
+  const guild = interaction.guild;
+  const member = interaction.member;
+  const role = guild?.roles.cache.get(roleId);
+  if (!guild || !role || !(member instanceof GuildMember)) return null;
+  if (guild.ownerId === member.id) return null;
+  if (role.position >= member.roles.highest.position) {
+    return 'You can only use roles that are below your highest role.';
+  }
+  return null;
+}
+
 @Injectable()
 export class ReactionRolesCommands {
   constructor(private readonly storage: GuildStorageService) {}
@@ -34,11 +57,14 @@ export class ReactionRolesCommands {
   @SlashCommand({
     name: 'reaction-role',
     description: 'Create a message with a button: clicking grants or removes a role',
+    defaultMemberPermissions: PermissionFlagsBits.ManageRoles,
   })
   async onSetup(
     @Context() [interaction]: SlashCommandContext,
     @Options() dto: SetupRoleDto,
   ) {
+    const denied = cannotBind(interaction, dto.role.id);
+    if (denied) return interaction.reply({ content: denied, ephemeral: true });
     await interaction.deferReply({ ephemeral: true });
 
     const channel = interaction.guild?.channels.cache.get(dto.channel.id);
@@ -77,11 +103,14 @@ export class ReactionRolesCommands {
   @SlashCommand({
     name: 'reaction-role-emoji',
     description: 'Bind an emoji on a message to a role: reacting grants or removes the role',
+    defaultMemberPermissions: PermissionFlagsBits.ManageRoles,
   })
   async onSetupEmoji(
     @Context() [interaction]: SlashCommandContext,
     @Options() dto: SetupEmojiRoleDto,
   ) {
+    const denied = cannotBind(interaction, dto.role.id);
+    if (denied) return interaction.reply({ content: denied, ephemeral: true });
     await interaction.deferReply({ ephemeral: true });
 
     const guildId = interaction.guildId;
