@@ -1,8 +1,10 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { Client } from 'discord.js';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -38,6 +40,7 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
     private readonly streamRepo: Repository<StreamSubscription>,
     @InjectRepository(PlatformEventSubscription)
     private readonly platformSubRepo: Repository<PlatformEventSubscription>,
+    @Inject(Client) private readonly discord: Client,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -111,8 +114,15 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
     // Only touch subscriptions pointing at our callback URL — other apps
     // sharing the same TWITCH_CLIENT_ID (none today, but futureproof) shouldn't
     // see their subs get nuked.
+    // Only stream.online/offline are managed here. Event-alert subs
+    // (channel.follow/subscribe/cheer/raid/…) share the same callback but are
+    // owned by EventAlertsService — garbage-collecting them hourly would kill
+    // follower/sub/raid alerts right after a streamer connects.
     const ours = remote.filter(
-      (r) => r.transport.method === 'webhook' && r.transport.callback === ourCallback,
+      (r) =>
+        r.transport.method === 'webhook' &&
+        r.transport.callback === ourCallback &&
+        this.subscriptionTypes.includes(r.type),
     );
 
     // Build lookup: (broadcaster_user_id + type) → remote subscription row.
@@ -122,7 +132,23 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
       remoteByKey.set(key, r);
     }
 
-    const streams = await this.streamRepo.find({ where: { platform: 'twitch', enabled: true } });
+    const allStreams = await this.streamRepo.find({
+      where: { platform: 'twitch', enabled: true },
+    });
+    // Skip servers the bot is no longer in (kicked / server deleted): their
+    // subs are dropped by the GC below and come back by themselves on the next
+    // hourly run if the bot is re-added. Only when the gateway is ready and the
+    // guild cache is filled — at boot the cache is empty and every stream
+    // would look orphaned.
+    const cacheReady = this.discord.isReady() && this.discord.guilds.cache.size > 0;
+    const streams = cacheReady
+      ? allStreams.filter((s) => this.discord.guilds.cache.has(s.guildId))
+      : allStreams;
+    if (cacheReady && streams.length < allStreams.length) {
+      this.logger.log(
+        `Skipping ${allStreams.length - streams.length} Twitch subs of servers the bot has left`,
+      );
+    }
     this.logger.log(
       `Reconciling Twitch subs: ${streams.length} streamers × ${this.subscriptionTypes.length} types, ${ours.length} live at Twitch`,
     );

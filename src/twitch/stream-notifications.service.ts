@@ -43,6 +43,16 @@ export interface StreamOfflineEvent {
 }
 
 const TWITCH_PURPLE = '#9146FF';
+
+/** Discord 50001 Missing Access / 50013 Missing Permissions. */
+function isPermError(e: unknown): boolean {
+  const code = (e as { code?: unknown })?.code;
+  return (
+    code === 50001 ||
+    code === 50013 ||
+    /Missing (Permissions|Access)/i.test((e as Error)?.message ?? '')
+  );
+}
 const DISCORD_TITLE_MAX = 256;
 const DISCORD_DESCRIPTION_MAX = 4096;
 const DISCORD_FIELD_VALUE_MAX = 1024;
@@ -57,6 +67,8 @@ const DISCORD_FIELD_VALUE_MAX = 1024;
 @Injectable()
 export class StreamNotificationsService {
   private readonly logger = new Logger(StreamNotificationsService.name);
+  /** guildId/channelId → last time the owner was told the live post failed (max once per 24 h). */
+  private readonly ownerWarnedAt = new Map<string, number>();
 
   constructor(
     @Inject(Client) private readonly discord: Client,
@@ -269,6 +281,7 @@ export class StreamNotificationsService {
     const channel = guild.channels.cache.get(sub.discordChannelId);
     if (!channel || !channel.isTextBased()) {
       this.logger.warn(`Channel ${sub.discordChannelId} unusable in ${sub.guildId}`);
+      void this.warnOwner(guild, sub, 'channel');
       return;
     }
 
@@ -299,7 +312,10 @@ export class StreamNotificationsService {
           content: content || undefined,
           components: rows.length ? rows : undefined,
         })
-        .catch((e: Error) => this.logger.warn(`send for ${sub.guildId}: ${e.message}`));
+        .catch((e: Error) => {
+          this.logger.warn(`send for ${sub.guildId}: ${e.message}`);
+          if (isPermError(e)) void this.warnOwner(guild, sub, 'perms');
+        });
       return;
     }
 
@@ -349,7 +365,40 @@ export class StreamNotificationsService {
       .catch((e: Error) => {
         // Most common: bot missing Send Messages / Embed Links in this channel.
         this.logger.warn(`send for ${sub.guildId}/${sub.discordChannelId}: ${e.message}`);
+        if (isPermError(e)) void this.warnOwner(guild, sub, 'perms');
       });
+  }
+
+  /**
+   * The live post failed because of the channel (deleted) or missing bot
+   * permissions. Until now only our logs knew — the server kept silently
+   * missing every stream. Tell the server owner by DM, at most once per day
+   * per channel. Best-effort: closed DMs are simply ignored.
+   */
+  private async warnOwner(
+    guild: Guild,
+    sub: StreamSubscription,
+    reason: 'perms' | 'channel',
+  ): Promise<void> {
+    const key = `${guild.id}/${sub.discordChannelId}`;
+    const now = Date.now();
+    if (now - (this.ownerWarnedAt.get(key) ?? 0) < 24 * 60 * 60 * 1000) return;
+    this.ownerWarnedAt.set(key, now);
+    try {
+      const owner = await guild.fetchOwner();
+      const why =
+        reason === 'channel'
+          ? `the notification channel no longer exists or the bot can't see it`
+          : `the bot is missing permissions in <#${sub.discordChannelId}> (it needs View Channel, Send Messages, Embed Links and Attach Files)`;
+      await owner.send({
+        content:
+          `⚠️ **Level UP couldn't post the live notification for ${sub.platformUsername}** on **${guild.name}** — ${why}.\n` +
+          `Fix it in the channel settings or pick another channel on the Twitch page of the Level UP dashboard. ` +
+          `(You'll get this reminder at most once a day.)`,
+      });
+    } catch {
+      /* owner has DMs closed — nothing else we can do */
+    }
   }
 
   /** Render and post the T2 "stream is live" card. Returns false when it could not be drawn. */
