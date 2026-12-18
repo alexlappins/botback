@@ -11,6 +11,7 @@ import { PendingInstall } from './entities/pending-install.entity';
 import { Purchase } from './entities/purchase.entity';
 import { StoreTemplate } from './entities/store-template.entity';
 import { BotEventsService } from '../dev-panel/bot-events.service';
+import { CustomOrdersService } from './custom-orders.service';
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000; // §3: pending lives 24h
 
@@ -37,6 +38,7 @@ export class InstallFlowService {
     @InjectRepository(ServerTemplate)
     private readonly serverTemplateRepo: Repository<ServerTemplate>,
     private readonly templateInstall: TemplateInstallService,
+    private readonly customOrders: CustomOrdersService,
     private readonly config: ConfigService,
     @Inject(Client) private readonly client: Client,
   ) {}
@@ -213,6 +215,12 @@ export class InstallFlowService {
       pending.status = 'completed';
       pending.progress = 'done';
       await this.pendingRepo.save(pending);
+      if (purchase.provider === 'custom_order') {
+        // Made-to-order server: close the order and apply the premium gift.
+        await this.customOrders
+          .onInstalled(purchase.id, pending.guildId)
+          .catch((e) => this.logger.warn(`Custom order hook failed for purchase ${purchase.id}: ${(e as Error).message}`));
+      }
       this.logger.log(
         `Deploy OK user=${pending.discordUserId} guild=${pending.guildId} purchase=${purchase.id} template=${purchase.templateId} took=${Math.round((Date.now() - started) / 1000)}s warnings=${report.warnings?.length ?? 0}`,
       );

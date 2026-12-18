@@ -114,6 +114,51 @@ export class StripeService {
    * set in Stripe Dashboard → Settings → Public details. Link/Apple/Google
    * Pay availability is an account-level Stripe setting.
    */
+  /**
+   * One-off payment for a made-to-order server (metadata.type=custom_order).
+   * Same Stripe account and webhook as shop products; the webhook routes by type.
+   */
+  async createCustomOrderCheckoutSession(input: {
+    userId: string;
+    name: string;
+    /** CENTS. */
+    price: number;
+    currency: string;
+    imageUrl?: string | null;
+  }): Promise<string> {
+    if (!this.stripe) throw new BadRequestException('Payments are not configured on this bot');
+    const frontend = this.config.get<string>('FRONTEND_URL', 'http://localhost:5173');
+    const metadata: Record<string, string> = { type: 'custom_order', discord_user_id: input.userId };
+    const session = await this.stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: input.currency.toLowerCase(),
+            unit_amount: Math.round(input.price),
+            product_data: {
+              name: input.name,
+              ...(input.imageUrl ? { images: [input.imageUrl] } : {}),
+            },
+          },
+        },
+      ],
+      consent_collection: { terms_of_service: 'required' },
+      custom_text: {
+        terms_of_service_acceptance: {
+          message: `I agree to the [Terms of Service](${frontend}/terms).`,
+        },
+      },
+      metadata,
+      payment_intent_data: { metadata },
+      success_url: `${frontend}/custom-orders?status=paid`,
+      cancel_url: `${frontend}/custom-server`,
+    });
+    if (!session.url) throw new BadRequestException('Stripe did not return a checkout URL');
+    return session.url;
+  }
+
   async createProductCheckoutSession(input: {
     productId: string;
     templateId: string;

@@ -476,8 +476,16 @@ export class StoreService {
       relations: { template: true },
     });
     const byTemplate = new Map(products.map((st) => [st.templateId, st]));
+    // Made-to-order servers use private templates with no shop product —
+    // show the template's own name and icon instead of "Removed product".
+    const bare = templateIds.filter((id) => !byTemplate.has(id));
+    const bareTemplates = bare.length
+      ? await this.serverTemplateRepo.find({ where: bare.map((id) => ({ id })) })
+      : [];
+    const tplById = new Map(bareTemplates.map((t) => [t.id, t]));
     return purchases.map((p) => {
       const st = byTemplate.get(p.templateId);
+      const tpl = tplById.get(p.templateId);
       const guild = p.deployedGuildId ? this.client.guilds.cache.get(p.deployedGuildId) : null;
       return {
         id: p.id,
@@ -490,7 +498,8 @@ export class StoreService {
         deployedAt: p.deployedAt,
         product: st
           ? this.toPublic(st)
-          : { id: p.templateId, slug: p.templateId, name: 'Removed product', price: p.amount, oldPrice: null, currency: p.currency, shortDescription: null, longDescription: null, category: null, tags: [], coverImageUrl: null, screenshots: [], createdAt: p.createdAt },
+          : { id: p.templateId, slug: p.templateId, name: tpl?.name ?? 'Removed product', price: p.amount, oldPrice: null, currency: p.currency, shortDescription: p.provider === 'custom_order' ? 'Made to order' : null, longDescription: null, category: null, tags: [], coverImageUrl: tpl?.iconUrl ?? null, screenshots: [], createdAt: p.createdAt },
+        customOrder: p.provider === 'custom_order',
       };
     });
   }

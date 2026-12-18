@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type Stripe from 'stripe';
 
 import { StoreService } from '../store/store.service';
+import { CustomOrdersService } from '../store/custom-orders.service';
 import { StripeService } from './stripe.service';
 import { IntegrationLogsService } from '../dev-panel/logs/integration-logs.service';
 
@@ -23,6 +24,7 @@ export class StripeWebhookController {
     private readonly integrationLogs: IntegrationLogsService,
     private readonly stripe: StripeService,
     private readonly store: StoreService,
+    private readonly customOrders: CustomOrdersService,
   ) {}
 
   @Post()
@@ -56,8 +58,13 @@ export class StripeWebhookController {
       const isShopCheckout =
         event.type === 'checkout.session.completed' &&
         (event.data.object as Stripe.Checkout.Session).metadata?.type === 'shop_product';
+      const isCustomOrder =
+        event.type === 'checkout.session.completed' &&
+        (event.data.object as Stripe.Checkout.Session).metadata?.type === 'custom_order';
       if (isShopCheckout) {
         await this.store.handleStripeCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+      } else if (isCustomOrder) {
+        await this.customOrders.handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
       } else {
         await this.stripe.handleEvent(event);
       }
