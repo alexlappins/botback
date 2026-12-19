@@ -117,4 +117,10 @@ export class AdminCustomOrdersController {
   ready(@Param('id') id: string) {
     return this.orders.markReady(id);
   }
+
+  /** Client owns the finished server → gift premium and close the order. */
+  @Post(':id/deliver')
+  deliver(@Param('id') id: string, @Body() body: { guildId?: string }) {
+    return this.orders.deliver(id, body?.guildId ?? '');
+  }
 }

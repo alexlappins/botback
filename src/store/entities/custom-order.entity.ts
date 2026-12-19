@@ -132,6 +132,14 @@ export class CustomOrder {
   @Column({ name: 'brief_at', type: 'timestamptz', nullable: true })
   briefAt: Date | null;
 
+  /**
+   * Did the bot's "we'll contact you" DM reach the client? Bots can only DM
+   * people they share a server with (and who allow DMs), so false means the
+   * owner has to reach out first. null = not tried yet.
+   */
+  @Column({ name: 'contact_dm_ok', type: 'boolean', nullable: true })
+  contactDmOk: boolean | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

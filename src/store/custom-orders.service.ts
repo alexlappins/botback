@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -57,12 +58,14 @@ export interface ClientOrderView {
   guildId: string | null;
   premiumGranted: boolean;
   premiumDays: number;
+  /** Who the client talks to on Discord, and where to find us. */
+  contact: { username: string | null; invite: string };
   createdAt: Date;
   updatedAt: Date;
 }
 
 @Injectable()
-export class CustomOrdersService {
+export class CustomOrdersService implements OnApplicationBootstrap {
   private readonly logger = new Logger(CustomOrdersService.name);
 
   constructor(
@@ -205,14 +208,23 @@ export class CustomOrdersService {
     order.status = 'new';
     order.briefAt = new Date();
     await this.orderRepo.save(order);
+    if (first) {
+      order.contactDmOk = await this.dmClientContact(order);
+      await this.orderRepo.save(order);
+    }
+    const dmLine =
+      order.contactDmOk === false
+        ? '\n⚠️ The bot could not DM the client — message them first.'
+        : '';
     await this.notify(
       first
         ? '📝 Custom order — brief received'
         : '📝 Custom order — brief updated',
       0xb4a6ff,
       order,
-      `${brief.kind === 'existing' ? 'Rework existing server' : 'New server'}: ${brief.serverName}`,
+      `${brief.kind === 'existing' ? 'Rework existing server' : 'New server'}: ${brief.serverName}${dmLine}`,
     ).catch(() => null);
+    if (first) await this.dmOwner(order).catch(() => null);
     return this.toClient(order);
   }
 
@@ -297,7 +309,7 @@ export class CustomOrdersService {
         throw new BadRequestException('Unknown status');
       // ready/installed are set by their own actions so the purchase and the gift stay consistent.
       if (s === 'ready' || s === 'installed')
-        throw new BadRequestException('Use "Ready to install" for this step');
+        throw new BadRequestException('Use "Delivered" for this step');
       if (order.status === 'installed')
         throw new BadRequestException('The order is already installed');
       order.status = s;
@@ -381,6 +393,52 @@ export class CustomOrdersService {
     order.status = 'ready';
     await this.orderRepo.save(order);
     await this.dmClient(order, 'ready').catch(() => null);
+    return order;
+  }
+
+  /**
+   * The owner built the server, the client approved it on Discord and now
+   * owns it. Checked against Discord itself: the bot must be on the server
+   * and its owner must be this client — then the 90-day Premium gift is
+   * applied and the order closes.
+   */
+  async deliver(id: string, guildIdRaw: string) {
+    const order = await this.orderRepo.findOne({ where: { id } });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status === 'installed')
+      throw new BadRequestException('The order is already delivered');
+    if (order.status === 'cancelled')
+      throw new BadRequestException('The order is cancelled');
+    const guildId = String(guildIdRaw ?? '').trim();
+    if (!/^\d{17,20}$/.test(guildId))
+      throw new BadRequestException('Paste the server ID (17–20 digits)');
+    const guild =
+      this.client.guilds.cache.get(guildId) ??
+      (await this.client.guilds.fetch(guildId).catch(() => null));
+    if (!guild)
+      throw new BadRequestException(
+        'The Level UP bot is not on this server — add it first',
+      );
+    if (guild.ownerId !== order.userId) {
+      throw new BadRequestException(
+        'The client is not the owner of this server yet — transfer ownership first',
+      );
+    }
+    order.guildId = guildId;
+    order.status = 'installed';
+    if (!order.premiumGrantedAt) {
+      const res = await this.grantPremium(guildId);
+      order.premiumGrantedAt = res.granted ? new Date() : null;
+      order.premiumNote = res.note;
+    }
+    await this.orderRepo.save(order);
+    await this.notify(
+      '🚀 Custom order — delivered',
+      0x8ddac5,
+      order,
+      `${guild.name} · ${order.premiumNote ?? ''}`,
+    ).catch(() => null);
+    await this.dmClient(order, 'delivered', guild.name).catch(() => null);
     return order;
   }
 
@@ -540,6 +598,7 @@ export class CustomOrdersService {
       guildId: o.guildId,
       premiumGranted: !!o.premiumGrantedAt,
       premiumDays: CUSTOM_ORDER_PREMIUM_DAYS,
+      contact: { username: this.contactName, invite: this.supportInvite() },
       createdAt: o.createdAt,
       updatedAt: o.updatedAt,
     };
@@ -585,19 +644,92 @@ export class CustomOrdersService {
     });
   }
 
-  /** Best-effort DM to the client when there is something for them to do. */
+  /** Discord ID of the person clients talk to (Mike). */
+  private get contactId(): string {
+    return (
+      this.config.get<string>('CUSTOM_ORDER_CONTACT_ID') ??
+      (this.config.get<string>('ADMIN_DISCORD_IDS') ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)[0] ??
+      ''
+    );
+  }
+
+  private contactName: string | null = null;
+
+  private supportInvite(): string {
+    return this.config.get<string>(
+      'SUPPORT_INVITE_URL',
+      'https://discord.gg/c55pxXKAtp',
+    );
+  }
+
+  /** Resolves the contact's Discord username once, for the order page. */
+  async onApplicationBootstrap(): Promise<void> {
+    const id = this.contactId;
+    if (!id) return;
+    const run = async () => {
+      const u = await this.client.users.fetch(id).catch(() => null);
+      if (u) this.contactName = u.username;
+    };
+    if (this.client.isReady()) await run();
+    else this.client.once('ready', () => void run());
+  }
+
+  /**
+   * First message after the brief: who will contact them and where. Returns
+   * whether it was delivered (bots can only DM users they share a server
+   * with, and only if the user allows DMs).
+   */
+  private async dmClientContact(order: CustomOrder): Promise<boolean> {
+    const user = await this.client.users.fetch(order.userId).catch(() => null);
+    if (!user) return false;
+    const who = this.contactName ? `**${this.contactName}**` : 'our team';
+    const text =
+      `✨ Thanks! We got the brief for **${order.brief?.serverName ?? 'your server'}**.\n` +
+      `${who} will message you here on Discord to talk it through. ` +
+      `You'll see the server live before it's yours.\n` +
+      `Support server: ${this.supportInvite()}`;
+    return user
+      .send(text)
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  /** Heads-up to the contact person with a link to the order. */
+  private async dmOwner(order: CustomOrder): Promise<void> {
+    const id = this.contactId;
+    if (!id) return;
+    const user = await this.client.users.fetch(id).catch(() => null);
+    if (!user) return;
+    const frontend = this.config.get<string>('FRONTEND_URL', '');
+    const reach =
+      order.contactDmOk === false
+        ? `⚠️ The bot couldn't DM them — add <@${order.userId}> as a friend and message first.`
+        : `The bot told them you'll message them. Client: <@${order.userId}>`;
+    await user
+      .send(
+        `📝 New custom order: **${order.brief?.serverName ?? ''}** from ${order.userName ?? order.userId}.\n${reach}\n${frontend}/admin/custom-orders`,
+      )
+      .catch(() => null);
+  }
+
+  /** Best-effort DM to the client at the end of the order. */
   private async dmClient(
     order: CustomOrder,
-    kind: 'review' | 'ready',
+    kind: 'review' | 'ready' | 'delivered',
+    guildName?: string,
   ): Promise<void> {
     const user = await this.client.users.fetch(order.userId).catch(() => null);
     if (!user) return;
     const frontend = this.config.get<string>('FRONTEND_URL', '');
-    const link = `${frontend}/custom-orders/${order.id}`;
     const text =
-      kind === 'review'
-        ? `✨ Your custom server **${order.brief?.serverName ?? ''}** is ready for review.\nTake a look and approve it or ask for changes: ${link}`
-        : `🚀 Your custom server **${order.brief?.serverName ?? ''}** is ready to install!\nOpen ${frontend}/purchases and press **Install**.`;
+      kind === 'delivered'
+        ? `🎉 **${guildName ?? order.brief?.serverName ?? 'Your server'}** is all yours! Premium is on for ${CUSTOM_ORDER_PREMIUM_DAYS} days. Set everything up further in the dashboard: ${frontend}/dashboard`
+        : kind === 'review'
+          ? `✨ Your custom server **${order.brief?.serverName ?? ''}** is ready for you to look at — check your Discord messages for the invite.`
+          : `🚀 Your custom server **${order.brief?.serverName ?? ''}** is ready to install!\nOpen ${frontend}/purchases and press **Install**.`;
     await user.send(text).catch(() => null);
   }
 }
