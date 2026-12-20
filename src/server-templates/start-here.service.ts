@@ -249,7 +249,11 @@ export class StartHereService {
       const allowedIds = new Set<string>([guild.ownerId, me.id]);
       // Only add the installer if they are a member here (Discord rejects
       // overwrites for unknown users, which would cost the whole channel).
-      if (viewerId && /^\d{17,20}$/.test(viewerId) && viewerId !== guild.ownerId) {
+      if (
+        viewerId &&
+        /^\d{17,20}$/.test(viewerId) &&
+        viewerId !== guild.ownerId
+      ) {
         const m = await guild.members.fetch(viewerId).catch(() => null);
         if (m) allowedIds.add(viewerId);
       }
