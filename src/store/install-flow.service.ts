@@ -12,6 +12,7 @@ import { Purchase } from './entities/purchase.entity';
 import { StoreTemplate } from './entities/store-template.entity';
 import { BotEventsService } from '../dev-panel/bot-events.service';
 import { CustomOrdersService } from './custom-orders.service';
+import { StartHereService } from '../server-templates/start-here.service';
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000; // §3: pending lives 24h
 
@@ -39,6 +40,7 @@ export class InstallFlowService {
     private readonly serverTemplateRepo: Repository<ServerTemplate>,
     private readonly templateInstall: TemplateInstallService,
     private readonly customOrders: CustomOrdersService,
+    private readonly startHere: StartHereService,
     private readonly config: ConfigService,
     @Inject(Client) private readonly client: Client,
   ) {}
@@ -212,6 +214,8 @@ export class InstallFlowService {
         meta: { purchaseId: purchase.id, templateId: purchase.templateId },
       });
       await this.purchaseRepo.save(purchase);
+      // Setup checklist for the owner in a private channel (best effort).
+      await this.startHere.post(pending.guildId, purchase.templateId, pending.discordUserId);
       pending.status = 'completed';
       pending.progress = 'done';
       await this.pendingRepo.save(pending);

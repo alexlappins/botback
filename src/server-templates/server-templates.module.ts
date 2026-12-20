@@ -1,3 +1,4 @@
+import { StartHereService } from './start-here.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LevelingModule } from '../leveling/leveling.module';
@@ -57,7 +58,7 @@ import { TemplateVersionsService } from './template-versions.service';
     LevelingModule,
   ],
   controllers: [ServerTemplatesController, TemplateAccessController, TemplateAccessAdminController],
-  providers: [TemplateInstallService, NoCacheInterceptor, TemplateVersionsService, TemplateValidationService],
-  exports: [TemplateInstallService, TemplateVersionsService, TemplateValidationService, TypeOrmModule],
+  providers: [TemplateInstallService, StartHereService, NoCacheInterceptor, TemplateVersionsService, TemplateValidationService],
+  exports: [TemplateInstallService, StartHereService, TemplateVersionsService, TemplateValidationService, TypeOrmModule],
 })
 export class ServerTemplatesModule {}

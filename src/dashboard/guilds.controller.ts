@@ -21,6 +21,7 @@ import { GuildStorageService } from '../common/storage/guild-storage.service';
 import { LogEventsService } from '../logs/log-events.service';
 import { UserTemplateAccess } from '../server-templates/entities/user-template-access.entity';
 import { TemplateInstallService } from '../server-templates/template-install.service';
+import { StartHereService } from '../server-templates/start-here.service';
 import { Repository } from 'typeorm';
 import { GuildsService } from './guilds.service';
 
@@ -40,6 +41,7 @@ export class GuildsController {
     private readonly storage: GuildStorageService,
     private readonly logEvents: LogEventsService,
     private readonly templateInstall: TemplateInstallService,
+    private readonly startHere: StartHereService,
     @InjectRepository(UserTemplateAccess)
     private readonly accessRepo: Repository<UserTemplateAccess>,
   ) {}
@@ -217,6 +219,9 @@ export class GuildsController {
       levelingMode,
     });
     if (!result.ok) throw new BadRequestException(result.error);
+
+    // Setup checklist for the owner in a private channel (best effort, never fails the install).
+    await this.startHere.post(guildId, body.templateId, user.id);
 
     // Mark this access as used (oneShot tracking + purchases history)
     if (accessRow) {
