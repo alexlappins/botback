@@ -309,6 +309,7 @@ export class StartHereService {
             tx.outro,
           ].join('\n'),
         )
+        .setImage(`${frontend}/brand/start-here.png`)
         .setFooter({ text: 'Level UP' });
       const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder()
