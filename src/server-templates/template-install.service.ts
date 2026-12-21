@@ -729,6 +729,26 @@ export class TemplateInstallService {
       // a failure becomes a warning and never aborts the install).
       await this.applyServerSettings(guild, template, warnings);
 
+      // 3.9. Эмодзи создаём ДО сообщений, чтобы тексты могли ссылаться на них
+      // плейсхолдером {{:name:}}. Каждый эмодзи — best-effort.
+      const emojiMentionByName = new Map<string, string>();
+      for (const e of guild.emojis.cache.values()) {
+        if (e.name) emojiMentionByName.set(e.name, e.toString());
+      }
+      for (const em of template.emojis ?? []) {
+        // Discord требует имя 2-32 символа, [a-zA-Z0-9_]
+        let name = em.name.replace(/[^a-zA-Z0-9_]/g, '_');
+        if (name.length < 2) name = `emoji_${name || em.id.slice(0, 6)}`;
+        name = name.slice(0, 32);
+        try {
+          const created = await guild.emojis.create({ attachment: em.imageUrl, name });
+          emojiMentionByName.set(name, created.toString());
+          summary.emojisCreated += 1;
+        } catch (e) {
+          warnings.push(`Failed to create emoji "${name}": ${(e as Error).message}`);
+        }
+      }
+
       // 4. Сообщения: группируем по channelName, сортируем по messageOrder
       options.onProgress?.('messages');
       const messages = (template.messages ?? []).slice().sort(
@@ -758,7 +778,11 @@ export class TemplateInstallService {
           ...guildChannelIdByName,
           ...channelIdByName,
         ]);
-        const ctx = { roleMap: roleMapForMsg, channelMap: channelMapForMsg };
+        const ctx = {
+          roleMap: roleMapForMsg,
+          channelMap: channelMapForMsg,
+          emojiMap: emojiMentionByName,
+        };
 
         const content = msg.content?.trim() ? this.replacePlaceholders(msg.content.trim(), ctx) : undefined;
         const embedRecord = coerceEmbedJsonField(msg.embedJson);
@@ -866,21 +890,8 @@ export class TemplateInstallService {
         summary.logChannelsSet += 1;
       }
 
-      // 7. Эмодзи
+      // 7. Эмодзи — созданы до сообщений (см. шаг 3.9), здесь только отметка прогресса.
       options.onProgress?.('emojis');
-      const emojis = template.emojis ?? [];
-      for (const em of emojis) {
-        // Discord требует имя 2-32 символа, [a-zA-Z0-9_]
-        let name = em.name.replace(/[^a-zA-Z0-9_]/g, '_');
-        if (name.length < 2) name = `emoji_${name || em.id.slice(0, 6)}`;
-        name = name.slice(0, 32);
-        try {
-          await guild.emojis.create({ attachment: em.imageUrl, name });
-          summary.emojisCreated += 1;
-        } catch (e) {
-          warnings.push(`Failed to create emoji "${name}": ${(e as Error).message}`);
-        }
-      }
 
       // 8. Стикеры
       const stickers = template.stickers ?? [];
@@ -1340,6 +1351,11 @@ export class TemplateInstallService {
    */
   private replacePlaceholders(text: string, ctx: PlaceholderContext): string {
     let out = text;
+    // {{:name:}} → server emoji created by the template; a missing one becomes "•".
+    out = out.replace(
+      /\{\{:([A-Za-z0-9_]{2,32}):\}\}/g,
+      (_m, n: string) => ctx.emojiMap?.get(n) ?? '•',
+    );
     for (const [name, id] of ctx.channelMap) {
       out = out.replace(new RegExp(`\\{\\{#${escapeRegex(name)}\\}\\}`, 'g'), `<#${id}>`);
     }
@@ -1526,6 +1542,8 @@ function normalizeSkipped(skipped: TemplateInstallSkipped): TemplateInstallSkipp
 interface PlaceholderContext {
   roleMap: Map<string, string>;
   channelMap: Map<string, string>;
+  /** emoji name → mention (`<a:name:id>`); `{{:name:}}` in texts. */
+  emojiMap?: Map<string, string>;
 }
 
 export type TemplateInstallSummary = {
