@@ -58,7 +58,7 @@ export class SecurityBridge {
    * Shield hooks above; each one is isolated, a failure never affects others.
    */
   readonly streamListeners: {
-    online?: (guildId: string, subId: string, streamer: string) => Promise<void>;
+    online?: (guildId: string, subId: string, streamer: string, info?: { title?: string; game?: string }) => Promise<void>;
     offline?: (guildId: string, subId: string, streamer: string) => Promise<void>;
   }[] = [];
 

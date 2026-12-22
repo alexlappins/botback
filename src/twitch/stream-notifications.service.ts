@@ -159,7 +159,7 @@ export class StreamNotificationsService {
           .catch(() => null);
         for (const l of this.securityBridge.streamListeners) {
           void Promise.resolve()
-            .then(() => l.online?.(sub.guildId, sub.id, sub.platformUsername))
+            .then(() => l.online?.(sub.guildId, sub.id, sub.platformUsername, { title: stream?.title, game: stream?.game_name }))
             .catch(() => null);
         }
         void this.recordFeedEvent(sub.guildId, 'stream_online', {
