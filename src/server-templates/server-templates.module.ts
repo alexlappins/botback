@@ -26,6 +26,7 @@ import { NoCacheInterceptor } from './no-cache.interceptor';
 import { TemplateAccessAdminController, TemplateAccessController } from './template-access.controller';
 import { ServerTemplatesController } from './server-templates.controller';
 import { TemplateVersion } from './entities/template-version.entity';
+import { TemplateModulesInstaller } from './template-modules.installer';
 import { TemplateInstallService } from './template-install.service';
 import { TemplateValidationService } from './template-validation.service';
 import { TemplateVersionsService } from './template-versions.service';
@@ -58,7 +59,7 @@ import { TemplateVersionsService } from './template-versions.service';
     LevelingModule,
   ],
   controllers: [ServerTemplatesController, TemplateAccessController, TemplateAccessAdminController],
-  providers: [TemplateInstallService, StartHereService, NoCacheInterceptor, TemplateVersionsService, TemplateValidationService],
+  providers: [TemplateInstallService, StartHereService, NoCacheInterceptor, TemplateVersionsService, TemplateValidationService, TemplateModulesInstaller],
   exports: [TemplateInstallService, StartHereService, TemplateVersionsService, TemplateValidationService, TypeOrmModule],
 })
 export class ServerTemplatesModule {}

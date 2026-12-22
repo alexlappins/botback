@@ -18,6 +18,15 @@ type Lang = 'en' | 'uk' | 'ru' | 'es' | 'pt';
 
 const CHANNEL_NAME = '📌・start-here';
 
+/** "Already working" line for templates that ship bot modules. */
+const READY: Record<Lang, { title: string; mod: Record<'moderation' | 'tickets' | 'giveaways' | 'customCommands' | 'goal', string> }> = {
+  en: { title: 'Already working', mod: { moderation: '🛡 Moderation & automod', tickets: '🎫 Tickets', giveaways: '🎉 Giveaways', customCommands: '🧩 Custom commands (try /commands)', goal: '🎯 First server goal' } },
+  uk: { title: 'Уже працює', mod: { moderation: '🛡 Модерація й автомод', tickets: '🎫 Тікети', giveaways: '🎉 Розіграші', customCommands: '🧩 Свої команди (спробуй /commands)', goal: '🎯 Перша ціль сервера' } },
+  ru: { title: 'Уже работает', mod: { moderation: '🛡 Модерация и автомод', tickets: '🎫 Тикеты', giveaways: '🎉 Розыгрыши', customCommands: '🧩 Свои команды (попробуй /commands)', goal: '🎯 Первая цель сервера' } },
+  es: { title: 'Ya funciona', mod: { moderation: '🛡 Moderación y automod', tickets: '🎫 Tickets', giveaways: '🎉 Sorteos', customCommands: '🧩 Comandos propios (prueba /commands)', goal: '🎯 Primera meta del servidor' } },
+  pt: { title: 'Já funciona', mod: { moderation: '🛡 Moderação e automod', tickets: '🎫 Tickets', giveaways: '🎉 Sorteios', customCommands: '🧩 Comandos próprios (teste /commands)', goal: '🎯 Primeira meta do servidor' } },
+};
+
 const TEXT: Record<
   Lang,
   {
@@ -305,6 +314,11 @@ export class StartHereService {
             tx.intro(templateName),
             '',
             ...tx.steps.map(([b, x], i) => `**${i + 1}. ${b}**\n${x}`),
+            ...(() => {
+              const m = tpl?.modules;
+              const on = m ? (['moderation', 'tickets', 'giveaways', 'customCommands', 'goal'] as const).filter((k) => m[k]?.enabled) : [];
+              return on.length ? ['', `**${READY[lang].title}:** ${on.map((k) => READY[lang].mod[k]).join(' · ')}`] : [];
+            })(),
             '',
             tx.outro,
           ].join('\n'),

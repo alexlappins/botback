@@ -17,6 +17,7 @@ import type { LogChannelsConfig } from '../common/storage/guild-storage.service'
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ServerTemplate } from './entities/server-template.entity';
+import { cleanModules } from './template-modules';
 import { TemplateCategory } from './entities/template-category.entity';
 import { TemplateChannel } from './entities/template-channel.entity';
 import type { TemplatePermissionOverwrite } from './entities/template-channel.entity';
@@ -146,9 +147,11 @@ export class ServerTemplatesController {
       suppressSystemJoin?: boolean;
       afkChannelName?: string | null;
       automodPreset?: boolean;
+      modules?: unknown;
     },
   ) {
     await this.ensureTemplate(id);
+    if (body.modules !== undefined) await this.templateRepo.update(id, { modules: cleanModules(body.modules) as never });
     if (body.name !== undefined) {
       const name = body.name?.trim();
       if (!name) throw new BadRequestException('name cannot be empty');
@@ -216,7 +219,7 @@ export class ServerTemplatesController {
         'welcomeEnabled', 'welcomeSendMode', 'welcomeChannelName', 'welcomeReturningEnabled',
         'goodbyeEnabled', 'goodbyeChannelName',
         'levelingEnabled',
-        'notifyMentionsOnly', 'suppressSystemJoin', 'afkChannelName', 'automodPreset',
+        'notifyMentionsOnly', 'suppressSystemJoin', 'afkChannelName', 'automodPreset', 'modules',
         'createdAt', 'updatedAt',
       ],
     });

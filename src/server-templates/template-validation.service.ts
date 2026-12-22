@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import type { ServerTemplate } from './entities/server-template.entity';
+import { moduleRefs } from './template-modules';
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -154,6 +155,25 @@ export class TemplateValidationService {
           targetName: rr.channelName,
           message: `Reaction role targets missing channel "${rr.channelName}"`,
         });
+      }
+    }
+
+    // Modules point to channels and roles by name; a renamed channel silently turns a module off on the buyer's server.
+    // Warning only: names can also come from the Discord skeleton (discord.new), which is not listed here.
+    const refs = moduleRefs(template.modules ?? null);
+    const MODULE_LABEL: Record<string, string> = { moderation: 'Moderation', tickets: 'Tickets', giveaways: 'Giveaways', goal: 'First goal' };
+    if (channels.length) {
+      for (const r of refs.channels) {
+        if (!channelNames.has(r.name)) {
+          issues.push({ severity: 'warning', target: 'modules', targetId: r.module, targetName: r.name, message: `${MODULE_LABEL[r.module] ?? r.module}: channel "${r.name}" is not in the template` });
+        }
+      }
+    }
+    if (roles.length) {
+      for (const r of refs.roles) {
+        if (!roleNames.has(r.name)) {
+          issues.push({ severity: 'warning', target: 'modules', targetId: r.module, targetName: r.name, message: `${MODULE_LABEL[r.module] ?? r.module}: role "${r.name}" is not in the template` });
+        }
       }
     }
 

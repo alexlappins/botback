@@ -61,6 +61,7 @@ const LOG_TYPES: (keyof LogChannelsConfig)[] = [
   'banKick',
 ];
 
+import { type ModulesReport, TemplateModulesInstaller } from './template-modules.installer';
 @Injectable()
 export class TemplateInstallService {
   constructor(
@@ -98,6 +99,7 @@ export class TemplateInstallService {
     private readonly storage: GuildStorageService,
     private readonly serverStats: ServerStatsService,
     private readonly levelingDeploy: TemplateLevelingDeployService,
+    private readonly modulesInstaller: TemplateModulesInstaller,
   ) {}
 
   async check(guildId: string, templateId: string): Promise<TemplateInstallCheckReport> {
@@ -957,12 +959,26 @@ export class TemplateInstallService {
         }
       }
 
+      // ─── Step 8: Bot modules (moderation, tickets, giveaways, custom commands, first goal) ───
+      // Each module on its own; a failure becomes a warning and never stops the install.
+      let modulesReport: ModulesReport | undefined;
+      if (template.modules) {
+        try {
+          modulesReport = await this.modulesInstaller.install(guild, template.modules);
+          for (const w of modulesReport.warnings) warnings.push(w);
+          for (const k of modulesReport.kept) warnings.push(`${k}: already set up on this server — left as it was.`);
+        } catch (e) {
+          warnings.push(`Modules install failed: ${(e as Error).message}`);
+        }
+      }
+
       return {
         ok: true,
         summary,
         skipped: normalizeSkipped(skipped),
         warnings: unique(warnings),
         leveling: levelingReport,
+        modules: modulesReport,
       };
     } catch (e) {
       const err = e as Error;
@@ -1578,6 +1594,7 @@ export type TemplateInstallReport =
       skipped: TemplateInstallSkipped;
       warnings: string[];
       leveling?: LevelingDeployReport;
+      modules?: ModulesReport;
     }
   | {
       ok: false;

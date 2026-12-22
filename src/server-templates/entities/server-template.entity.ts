@@ -17,6 +17,7 @@ import { TemplateRole } from './template-role.entity';
 import { TemplateSticker } from './template-sticker.entity';
 import { TemplateWelcomeVariant } from './template-welcome-variant.entity';
 import { TemplateGoodbyeVariant } from './template-goodbye-variant.entity';
+import type { TemplateModules } from '../template-modules';
 
 @Entity('server_templates')
 export class ServerTemplate {
@@ -118,6 +119,13 @@ export class ServerTemplate {
   /** Create a small set of AutoMod rules (spam, mention spam, slurs). */
   @Column({ name: 'automod_preset', type: 'boolean', default: false })
   automodPreset: boolean;
+
+  /**
+   * Bot modules set up at install (moderation, tickets, giveaways, custom commands, first goal).
+   * Channels and roles are referenced by NAME, like log channels. null = template ships no modules.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  modules: TemplateModules | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

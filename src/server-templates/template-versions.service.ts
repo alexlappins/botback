@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 
 import { ServerTemplate } from './entities/server-template.entity';
 import { TemplateVersion } from './entities/template-version.entity';
+import { cleanModules } from './template-modules';
 
 /** Child collections captured in a snapshot, with the table they restore into. */
 const CHILDREN: { key: string; table: string }[] = [
@@ -195,6 +196,10 @@ export class TemplateVersionsService {
     const scalars: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(plain)) {
       if (NON_SCALAR_KEYS.has(key)) continue;
+      if (key === 'modules') {
+        scalars.modules = cleanModules(value);
+        continue;
+      }
       if (value !== null && typeof value === 'object') continue;
       scalars[key] = value;
     }
