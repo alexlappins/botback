@@ -140,7 +140,6 @@ export class CustomCommandsController {
         .catch(() => [] as { id: string; n30: number | null; prev30: number | null }[]),
     ]);
     const u = new Map<string, { n30: number; prev30: number }>((usage as { id: string; n30: number | null; prev30: number | null }[]).map((r) => [r.id, { n30: r.n30 ?? 0, prev30: r.prev30 ?? 0 }]));
-    const me = guild.members.me;
     return {
       settings,
       commands: commands.map((c) => ({ ...c, uses30: u.get(c.id)?.n30 ?? 0 })),
@@ -151,7 +150,8 @@ export class CustomCommandsController {
       },
       presets: Object.fromEntries(Object.entries(CC_PRESETS).map(([k, v]) => [k, v.map((p) => p.name)])),
       reserved: [...this.cc.reservedNames()].sort(),
-      botRolePosition: me?.roles.highest.position ?? 0,
+      /** Roles the bot can't give or take (above its own role, or managed by an integration). */
+      lockedRoleIds: [...guild.roles.cache.values()].filter((r) => r.id !== guild.id && (!r.editable || r.managed)).map((r) => r.id),
       limits: { commands: MAX_COMMANDS, slash: MAX_SLASH, autoresponses: MAX_AUTORESPONSES },
     };
   }
