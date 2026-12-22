@@ -539,10 +539,13 @@ export class GiveawaysService implements OnModuleInit {
     const targets = g.winners.filter((w) => !w.replaced && (userId ? w.userId === userId : !w.claimed || !g.claim));
     const places = userId ? targets.length : Math.max(1, targets.length);
     if (userId && !targets.length) return fail('That member is not a current winner.');
-    for (const w of targets) w.replaced = true;
+    if (!userId && !targets.length && g.winners.some((w) => !w.replaced)) return fail('Every winner has already claimed the prize. Pick one winner to reroll.');
     const entries = await this.entryRepo.find({ where: { giveawayId: g.id } });
     const exclude = new Set(g.winners.map((w) => w.userId));
     const picked = await this.pickPresent(guild, entries, places, randomBytes(16).toString('hex'), exclude);
+    // Nobody left to pick: keep the current winners as they are.
+    if (!picked.length) return fail('Nobody else can win — every other entrant was already picked or left the server.');
+    for (const w of targets.slice(0, picked.length)) w.replaced = true;
     const fresh = picked.map((p) => this.winner(g, p));
     g.winners = [...g.winners, ...fresh];
     await this.gwRepo.update({ id: g.id }, { winners: g.winners });
@@ -600,7 +603,18 @@ export class GiveawaysService implements OnModuleInit {
       if (!late.length) continue;
       const guild = this.client.guilds.cache.get(g.guildId);
       if (!guild) continue;
-      for (const w of late) await this.reroll(guild, g, w.userId).catch(() => null);
+      for (const w of late) {
+        const r = await this.reroll(guild, g, w.userId).catch(() => null);
+        if (r?.ok) continue;
+        // Nobody left to take the place: close it so the sweep stops retrying.
+        const fresh = await this.gwRepo.findOne({ where: { id: g.id } });
+        const x = fresh?.winners.find((y) => y.userId === w.userId && !y.replaced && !y.claimed);
+        if (!fresh || !x) continue;
+        x.replaced = true;
+        await this.gwRepo.update({ id: g.id }, { winners: fresh.winners });
+        g.winners = fresh.winners;
+        await this.log(guild, await this.getSettings(guild.id), `⌛ **Giveaway #${g.number}**: <@${w.userId}> did not claim **${g.prize}** in time and nobody else was left to draw.`);
+      }
     }
   }
 
