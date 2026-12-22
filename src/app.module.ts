@@ -20,6 +20,7 @@ import { UploadModule } from './upload/upload.module';
 import { WelcomeModule } from './welcome/welcome.module';
 import { GoalsModule } from './goals/goals.module';
 import { ModerationModule } from './moderation/moderation.module';
+import { TicketsModule } from './tickets/tickets.module';
 import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
 import { TwitchModule } from './twitch/twitch.module';
@@ -65,6 +66,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     WelcomeModule,
     GoalsModule,
     ModerationModule,
+    TicketsModule,
     FeatureFlagsModule,
     PremiumModule,
     PersonalizationModule,
