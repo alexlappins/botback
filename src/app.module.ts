@@ -21,6 +21,7 @@ import { WelcomeModule } from './welcome/welcome.module';
 import { GoalsModule } from './goals/goals.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { TicketsModule } from './tickets/tickets.module';
+import { GiveawaysModule } from './giveaways/giveaways.module';
 import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
 import { TwitchModule } from './twitch/twitch.module';
@@ -67,6 +68,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     GoalsModule,
     ModerationModule,
     TicketsModule,
+    GiveawaysModule,
     FeatureFlagsModule,
     PremiumModule,
     PersonalizationModule,

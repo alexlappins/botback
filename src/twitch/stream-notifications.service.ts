@@ -157,6 +157,11 @@ export class StreamNotificationsService {
         void this.securityBridge
           .onStreamOnline?.(sub.guildId, sub.id, sub.platformUsername, stream?.title ?? null)
           .catch(() => null);
+        for (const l of this.securityBridge.streamListeners) {
+          void Promise.resolve()
+            .then(() => l.online?.(sub.guildId, sub.id, sub.platformUsername))
+            .catch(() => null);
+        }
         void this.recordFeedEvent(sub.guildId, 'stream_online', {
           userTag: sub.platformUsername,
           game: stream?.game_name ?? null,
@@ -187,6 +192,11 @@ export class StreamNotificationsService {
       void this.securityBridge
         .onStreamOffline?.(sub.guildId, sub.id, sub.platformUsername)
         .catch(() => null);
+      for (const l of this.securityBridge.streamListeners) {
+        void Promise.resolve()
+          .then(() => l.offline?.(sub.guildId, sub.id, sub.platformUsername))
+          .catch(() => null);
+      }
       void this.recordFeedEvent(sub.guildId, 'stream_offline', {
         userTag: sub.platformUsername,
         duration,

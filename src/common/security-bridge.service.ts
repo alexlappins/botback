@@ -54,6 +54,15 @@ export class SecurityBridge {
   onStreamOffline?: (guildId: string, subId: string, streamer: string) => Promise<void>;
 
   /**
+   * Extra stream listeners (giveaways etc.). Called right after the Stream
+   * Shield hooks above; each one is isolated, a failure never affects others.
+   */
+  readonly streamListeners: {
+    online?: (guildId: string, subId: string, streamer: string) => Promise<void>;
+    offline?: (guildId: string, subId: string, streamer: string) => Promise<void>;
+  }[] = [];
+
+  /**
    * §8 — Stream Shield moderation extras for the moderation module: null when
    * the shield is not active in this guild.
    */
