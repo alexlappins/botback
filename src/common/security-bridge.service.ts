@@ -53,6 +53,12 @@ export class SecurityBridge {
   onStreamOnline?: (guildId: string, subId: string, streamer: string, streamTitle: string | null) => Promise<void>;
   onStreamOffline?: (guildId: string, subId: string, streamer: string) => Promise<void>;
 
+  /**
+   * §8 — Stream Shield moderation extras for the moderation module: null when
+   * the shield is not active in this guild.
+   */
+  shieldModeration: (guildId: string) => { doubleWeight: boolean; newcomerLinksHours: number } | null = () => null;
+
   /** Registered BY AlertsService — lets security notify alert recipients (§3.5). */
   notifyRecipients?: (guildId: string, title: string, lines: string[], severity: 'critical' | 'warning') => Promise<void>;
 }

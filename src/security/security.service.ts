@@ -73,6 +73,8 @@ export class SecurityService implements OnModuleInit {
         shieldSlowmodeChannels: [],
         shieldAgeFilterEnabled: false,
         shieldAgeFilterDays: 14,
+        shieldModDoubleWeight: false,
+        shieldNewcomerLinksHours: 0,
         shieldEmbedOn: null,
         shieldEmbedOff: null,
       });

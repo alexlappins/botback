@@ -38,6 +38,8 @@ export class StreamShieldService implements OnModuleInit {
       this.onStreamOffline(guildId, subId, streamer);
     this.bridge.thresholdMultiplier = (guildId) =>
       this.runtime.get(guildId)?.active ? SHIELD_SENSITIVITY : 1;
+    this.bridge.shieldModeration = (guildId) =>
+      this.runtime.get(guildId)?.active ? (this.shieldModCache.get(guildId) ?? null) : null;
     this.security.shieldAgeDays = (guildId) => {
       const rt = this.runtime.get(guildId);
       if (!rt?.active) return 0;
@@ -47,6 +49,7 @@ export class StreamShieldService implements OnModuleInit {
   }
 
   private shieldAgeCache = new Map<string, number>();
+  private shieldModCache = new Map<string, { doubleWeight: boolean; newcomerLinksHours: number }>();
 
   /** Called from Twitch notifications on stream.online (§8.4). */
   async onStreamOnline(guildId: string, subId: string, streamer: string, streamTitle: string | null): Promise<void> {
@@ -66,6 +69,10 @@ export class StreamShieldService implements OnModuleInit {
 
       rt.active = true;
       this.shieldAgeCache.set(guildId, settings.shieldAgeFilterEnabled ? settings.shieldAgeFilterDays : 0);
+      this.shieldModCache.set(guildId, {
+        doubleWeight: settings.shieldModDoubleWeight,
+        newcomerLinksHours: settings.shieldNewcomerLinksHours,
+      });
 
       const guild = this.client.guilds.cache.get(guildId);
       if (guild && settings.shieldSlowmodeEnabled) {
@@ -99,6 +106,7 @@ export class StreamShieldService implements OnModuleInit {
 
       rt.active = false;
       this.shieldAgeCache.delete(guildId);
+      this.shieldModCache.delete(guildId);
       const settings = await this.security.getSettings(guildId);
       const guild = this.client.guilds.cache.get(guildId);
       if (guild) {

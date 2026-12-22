@@ -80,6 +80,12 @@ export class SecuritySettings {
   @Column({ name: 'shield_age_filter_days', type: 'int', default: 14 })
   shieldAgeFilterDays: number;
   /** {title, description, color, imageUrl} for activation/deactivation (§8.3). */
+  /** Moderation while live: automod violations weigh double. */
+  @Column({ name: 'shield_mod_double_weight', type: 'boolean', default: false })
+  shieldModDoubleWeight: boolean;
+  /** Moderation while live: members who joined less than N hours ago can't post links (0 = off). */
+  @Column({ name: 'shield_newcomer_links_hours', type: 'int', default: 0 })
+  shieldNewcomerLinksHours: number;
   @Column({ name: 'shield_embed_on', type: 'jsonb', nullable: true })
   shieldEmbedOn: Record<string, unknown> | null;
   @Column({ name: 'shield_embed_off', type: 'jsonb', nullable: true })
