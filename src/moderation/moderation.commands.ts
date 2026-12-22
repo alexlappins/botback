@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UseInterceptors } from '@nestjs/common';
 import { ChannelType, MessageFlags, PermissionFlagsBits, type GuildTextBasedChannel, type TextChannel, type User } from 'discord.js';
 import { Context, IntegerOption, Options, SlashCommand, StringOption, UserOption } from 'necord';
 import type { SlashCommandContext } from 'necord';
@@ -6,6 +6,7 @@ import type { SlashCommandContext } from 'necord';
 import type { ModAction, Severity } from './entities/moderation.entities';
 import { ModerationService, actionLabel, fmtMinutes } from './moderation.service';
 import { parseDuration } from './moderation.util';
+import { ReasonAutocomplete } from './reason.autocomplete';
 
 const SEVERITY = [
   { name: 'Light', value: 'light' },
@@ -16,7 +17,7 @@ const SEVERITY = [
 class TargetReasonDto {
   @UserOption({ name: 'member', description: 'Who', required: true })
   member: User;
-  @StringOption({ name: 'reason', description: 'Why (members see this in DMs)', required: false, max_length: 400 })
+  @StringOption({ name: 'reason', description: 'Why (members see this in DMs)', required: false, max_length: 400, autocomplete: true })
   reason?: string;
   @StringOption({ name: 'severity', description: 'How many points it adds', required: false, choices: SEVERITY })
   severity?: string;
@@ -27,7 +28,7 @@ class TimeoutDto {
   member: User;
   @StringOption({ name: 'duration', description: 'e.g. 10m, 1h, 1d, 1w (max 28d)', required: true, max_length: 10 })
   duration: string;
-  @StringOption({ name: 'reason', description: 'Why (members see this in DMs)', required: false, max_length: 400 })
+  @StringOption({ name: 'reason', description: 'Why (members see this in DMs)', required: false, max_length: 400, autocomplete: true })
   reason?: string;
   @StringOption({ name: 'severity', description: 'How many points it adds', required: false, choices: SEVERITY })
   severity?: string;
@@ -36,7 +37,7 @@ class TimeoutDto {
 class BanDto {
   @UserOption({ name: 'member', description: 'Who (works for people who already left)', required: true })
   member: User;
-  @StringOption({ name: 'reason', description: 'Why', required: false, max_length: 400 })
+  @StringOption({ name: 'reason', description: 'Why', required: false, max_length: 400, autocomplete: true })
   reason?: string;
   @StringOption({ name: 'duration', description: 'Temporary ban, e.g. 1d, 1w. Empty = permanent', required: false, max_length: 10 })
   duration?: string;
@@ -141,11 +142,13 @@ export class ModerationCommands {
     return ok.editReply(lines.join(' · '));
   }
 
+  @UseInterceptors(ReasonAutocomplete)
   @SlashCommand({ name: 'warn', description: 'Warn a member', defaultMemberPermissions: MOD, dmPermission: false })
   onWarn(@Context() [i]: SlashCommandContext, @Options() d: TargetReasonDto) {
     return this.run(i, 'warn', d.member, d);
   }
 
+  @UseInterceptors(ReasonAutocomplete)
   @SlashCommand({ name: 'timeout', description: 'Mute a member for a while', defaultMemberPermissions: MOD, dmPermission: false })
   async onTimeout(@Context() [i]: SlashCommandContext, @Options() d: TimeoutDto) {
     const minutes = parseDuration(d.duration);
@@ -158,11 +161,13 @@ export class ModerationCommands {
     return this.run(i, 'untimeout', d.member, {});
   }
 
+  @UseInterceptors(ReasonAutocomplete)
   @SlashCommand({ name: 'kick', description: 'Kick a member', defaultMemberPermissions: PermissionFlagsBits.KickMembers, dmPermission: false })
   onKick(@Context() [i]: SlashCommandContext, @Options() d: TargetReasonDto) {
     return this.run(i, 'kick', d.member, d);
   }
 
+  @UseInterceptors(ReasonAutocomplete)
   @SlashCommand({ name: 'ban', description: 'Ban a member (optionally for a while)', defaultMemberPermissions: PermissionFlagsBits.BanMembers, dmPermission: false })
   async onBan(@Context() [i]: SlashCommandContext, @Options() d: BanDto) {
     const minutes = d.duration ? parseDuration(d.duration) : null;
@@ -170,6 +175,7 @@ export class ModerationCommands {
     return this.run(i, 'ban', d.member, { reason: d.reason, minutes, deleteSeconds: d.deleteMessages ?? 0 });
   }
 
+  @UseInterceptors(ReasonAutocomplete)
   @SlashCommand({ name: 'softban', description: 'Ban and unban at once to wipe their last day of messages', defaultMemberPermissions: PermissionFlagsBits.BanMembers, dmPermission: false })
   onSoftban(@Context() [i]: SlashCommandContext, @Options() d: TargetReasonDto) {
     return this.run(i, 'softban', d.member, { ...d, deleteSeconds: 86400 });
