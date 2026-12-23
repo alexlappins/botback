@@ -39,6 +39,11 @@ async function bootstrap() {
     '/api/twitch/webhook',
     express.raw({ type: '*/*', limit: '1mb' }),
   );
+  // YouTube push hub: signed Atom XML.
+  app.use(
+    '/api/youtube/webhook',
+    express.raw({ type: '*/*', limit: '1mb' }),
+  );
   // Stripe webhook: same story — signature verification needs the raw buffer.
   app.use(
     '/api/stripe/webhook',

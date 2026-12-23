@@ -150,6 +150,25 @@ export class BotPersonalizationService {
     }
   }
 
+  /** Delete a message sent earlier through sendBotMessage. Best effort. */
+  async deleteBotMessage(guild: Guild, channel: TextChannel, messageId: string): Promise<void> {
+    try {
+      const hook = await this.webhookRepo.findOne({ where: { guildId: guild.id, channelId: channel.id } });
+      const msg = await channel.messages.fetch(messageId);
+      if (hook && msg.webhookId === hook.webhookId) {
+        const wc = new WebhookClient({ url: hook.webhookUrl });
+        try {
+          await wc.deleteMessage(messageId);
+        } finally {
+          wc.destroy();
+        }
+      } else if (msg.author.id === this.client.user?.id) await msg.delete();
+    } catch (e) {
+      const code = e instanceof DiscordAPIError ? Number(e.code) : 0;
+      if (code !== 10008) this.logger.warn(`Delete failed in #${channel.name} (${guild.id}): ${(e as Error).message}`);
+    }
+  }
+
   /** Custom identity iff premium AND enabled AND a name is configured. */
   private async resolveIdentity(guildId: string): Promise<{ name: string; avatarUrl: string | null } | null> {
     if (!(await this.premium.isPremium(guildId))) return null;

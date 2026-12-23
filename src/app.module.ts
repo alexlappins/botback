@@ -27,6 +27,7 @@ import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
 import { TwitchModule } from './twitch/twitch.module';
 import { TikTokModule } from './tiktok/tiktok.module';
+import { YouTubeModule } from './youtube/youtube.module';
 import { PremiumModule } from './premium/premium.module';
 import { PersonalizationModule } from './personalization/personalization.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
@@ -80,6 +81,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     LevelingModule,
     TwitchModule,
     TikTokModule,
+    YouTubeModule,
   ],
   controllers: [AppController],
   providers: [AppService],
