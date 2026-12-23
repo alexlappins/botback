@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isGifBuffer } from '../cards/card-animation';
 import {
   Button,
   ComponentParam,
@@ -183,7 +184,7 @@ export class LevelingPublicCommands {
     });
 
     if (png) {
-      const file = new AttachmentBuilder(png, { name: `rank-${targetId}.png` });
+      const file = new AttachmentBuilder(png, { name: `rank-${targetId}.${isGifBuffer(png) ? 'gif' : 'png'}` });
       return interaction.editReply({ files: [file] });
     }
 
@@ -394,7 +395,7 @@ async function renderLeaderboardImage(
   return {
     content: '',
     embeds: [],
-    files: [new AttachmentBuilder(png, { name: 'leaderboard.png' })],
+    files: [new AttachmentBuilder(png, { name: isGifBuffer(png) ? 'leaderboard.gif' : 'leaderboard.png' })],
     components: [buildLeaderboardRow(scope, page, totalPages)],
   };
 }

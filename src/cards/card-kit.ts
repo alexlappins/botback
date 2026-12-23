@@ -1,4 +1,4 @@
-import { GlobalFonts, loadImage, type Image, type SKRSContext2D } from '@napi-rs/canvas';
+import { GlobalFonts, loadImage, type Canvas, type Image, type SKRSContext2D } from '@napi-rs/canvas';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
@@ -100,7 +100,7 @@ export function fmtInt(v: number | bigint): string {
 // ── Images ─────────────────────────────────────────────────
 
 /** Draw an image so it covers the w×h box (centre-crop, aspect kept). */
-export function drawCover(c: SKRSContext2D, img: Image, x: number, y: number, w: number, h: number): void {
+export function drawCover(c: SKRSContext2D, img: Image | Canvas, x: number, y: number, w: number, h: number): void {
   const target = w / h;
   const src = img.width / img.height;
   let sx = 0;
@@ -115,6 +115,38 @@ export function drawCover(c: SKRSContext2D, img: Image, x: number, y: number, w:
     sy = (img.height - ch) / 2;
   }
   c.drawImage(img, sx, sy, cw, ch, x, y, w, h);
+}
+
+/**
+ * Card backdrop: colour, artwork (cover-cropped), a light veil over artwork and a soft vignette.
+ * Shared by the still cards and by the animated-background worker, so both look the same.
+ */
+export function paintCardBackdrop(
+  c: SKRSContext2D,
+  img: Image | Canvas | null,
+  bgColor: string | null | undefined,
+  overlayOpacity: number | null | undefined,
+  W: number,
+  H: number,
+  /** The veil goes on whenever artwork is set, even if it failed to load (unchanged behaviour). */
+  hasArtwork: boolean = !!img,
+): void {
+  c.fillStyle = css(parseColor(bgColor, { r: 26, g: 26, b: 26 }));
+  c.fillRect(0, 0, W, H);
+  if (img) drawCover(c, img, 0, 0, W, H);
+  if (hasArtwork) {
+    const opacity = clamp(overlayOpacity ?? 40, 0, 100) / 100;
+    if (opacity > 0) {
+      // Over artwork the overlay is a light veil — the panel already carries the contrast.
+      c.fillStyle = `rgba(0,0,0,${(opacity * 0.5).toFixed(3)})`;
+      c.fillRect(0, 0, W, H);
+    }
+  }
+  const v = c.createRadialGradient(W / 2, H * 0.45, H * 0.55, W / 2, H * 0.45, W * 0.62);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,0.5)');
+  c.fillStyle = v;
+  c.fillRect(0, 0, W, H);
 }
 
 // ── Shapes ─────────────────────────────────────────────────

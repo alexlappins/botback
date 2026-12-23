@@ -17,6 +17,7 @@ import {
   fontFamily,
   luminance,
   mix,
+  paintCardBackdrop,
   parseColor,
   setFont,
 } from '../cards/card-kit';
@@ -113,23 +114,10 @@ export async function drawBackground(
   W: number,
   H: number,
 ): Promise<void> {
-  c.fillStyle = css(parseColor(style.rankBgColor, { r: 26, g: 26, b: 26 }));
-  c.fillRect(0, 0, W, H);
-  if (style.rankBgImageUrl) {
-    const img = await load(style.rankBgImageUrl);
-    if (img) drawCover(c, img, 0, 0, W, H);
-  }
-  const opacity = clamp(style.rankOverlayOpacity ?? 40, 0, 100) / 100;
-  if (opacity > 0 && style.rankBgImageUrl) {
-    // Over artwork the overlay is a light veil — the panel already carries the contrast.
-    c.fillStyle = `rgba(0,0,0,${(opacity * 0.5).toFixed(3)})`;
-    c.fillRect(0, 0, W, H);
-  }
-  const v = c.createRadialGradient(W / 2, H * 0.45, H * 0.55, W / 2, H * 0.45, W * 0.62);
-  v.addColorStop(0, 'rgba(0,0,0,0)');
-  v.addColorStop(1, 'rgba(0,0,0,0.5)');
-  c.fillStyle = v;
-  c.fillRect(0, 0, W, H);
+  // Animated backgrounds: the card is drawn without a backdrop and laid over each GIF frame.
+  if (style.foregroundOnly) return;
+  const img = style.rankBgImageUrl ? await load(style.rankBgImageUrl) : null;
+  paintCardBackdrop(c, img, style.rankBgColor, style.rankOverlayOpacity, W, H, !!style.rankBgImageUrl);
 }
 
 export function drawPanel(

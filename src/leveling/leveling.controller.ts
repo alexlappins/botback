@@ -15,6 +15,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { isGifBuffer } from '../cards/card-animation';
 import type { Request, Response } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -529,6 +530,7 @@ export class LevelingController {
         rival: { name: 'Rival', xpGap: 330 },
       }),
       style,
+      { animate: false }, // live preview while editing stays a quick still image
     );
     if (!png) throw new BadRequestException('Failed to render preview');
     res.setHeader('Content-Type', 'image/png');
@@ -577,7 +579,7 @@ export class LevelingController {
 
     await channel.send({
       content: `Test rank card for <@${member.id}>`,
-      files: [{ attachment: png, name: `rank-${member.id}.png` }],
+      files: [{ attachment: png, name: `rank-${member.id}.${isGifBuffer(png) ? 'gif' : 'png'}` }],
     });
     return { ok: true };
   }

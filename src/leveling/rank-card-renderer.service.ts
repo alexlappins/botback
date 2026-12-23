@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createCanvas, type SKRSContext2D } from '@napi-rs/canvas';
 
+import { animateCardBackground, fetchCardBackground, isGifUrl } from '../cards/card-animation';
 import { AvatarCacheService } from './avatar-cache.service';
 import type { ServerLevelingSettings } from './entities/server-leveling-settings.entity';
 import type { ServerTier } from './entities/server-tier.entity';
@@ -46,7 +47,10 @@ export type RankCardStyle = Pick<
   | 'rankProgressColor'
   | 'rankProgressBgColor'
 > &
-  Partial<Pick<ServerLevelingSettings, 'rankCardStyle' | 'rankCardFont'>>;
+  Partial<Pick<ServerLevelingSettings, 'rankCardStyle' | 'rankCardFont'>> & {
+    /** Draw the card without its backdrop (used to lay it over animated background frames). */
+    foregroundOnly?: boolean;
+  };
 
 @Injectable()
 export class RankCardRendererService {
@@ -57,7 +61,10 @@ export class RankCardRendererService {
   /** Level-up / rank-up announcement card (1024×400). Null on any failure. */
   async renderLevelup(data: LevelupCardData, style: RankCardStyle): Promise<Buffer | null> {
     try {
-      return await renderLevelupCard(data, style, (url) => this.avatars.get(url));
+      const load = (url: string) => this.avatars.get(url);
+      const gif = await this.animated(style, 1024, 400, (s) => renderLevelupCard(data, s, load));
+      if (gif) return gif;
+      return await renderLevelupCard(data, style, load);
     } catch (e) {
       this.logger.warn(`Level-up card render failed: ${(e as Error).message}`);
       return null;
@@ -67,7 +74,10 @@ export class RankCardRendererService {
   /** Leaderboard image (1024×600). Null on any failure. */
   async renderLeaderboard(data: LeaderboardCardData, style: RankCardStyle): Promise<Buffer | null> {
     try {
-      return await renderLeaderboardCard(data, style, (url) => this.avatars.get(url));
+      const load = (url: string) => this.avatars.get(url);
+      const gif = await this.animated(style, 1024, 600, (s) => renderLeaderboardCard(data, s, load));
+      if (gif) return gif;
+      return await renderLeaderboardCard(data, style, load);
     } catch (e) {
       this.logger.warn(`Leaderboard card render failed: ${(e as Error).message}`);
       return null;
@@ -79,12 +89,17 @@ export class RankCardRendererService {
    * caller (slash command / preview endpoint) decides whether to fall back to
    * an embed or surface the error.
    */
-  async render(data: RankCardData, style: RankCardStyle): Promise<Buffer | null> {
+  async render(data: RankCardData, style: RankCardStyle, opts: { animate?: boolean } = {}): Promise<Buffer | null> {
     try {
       // The 1024×400 "character sheet" is the rank card for every server.
       // The legacy 800×300 drawing below is kept only as a safety net.
       try {
-        return await renderRankSheet(data, style, (url) => this.avatars.get(url));
+        const load = (url: string) => this.avatars.get(url);
+        if (opts.animate !== false) {
+          const gif = await this.animated(style, 1024, 400, (s) => renderRankSheet(data, s, load));
+          if (gif) return gif;
+        }
+        return await renderRankSheet(data, style, load);
       } catch (e) {
         this.logger.warn(`Rank sheet render failed, using legacy card: ${(e as Error).message}`);
       }
@@ -102,6 +117,36 @@ export class RankCardRendererService {
       return canvas.toBuffer('image/png');
     } catch (e) {
       this.logger.warn(`Rank card render failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Animated background (GIF): the card is drawn once without its backdrop and laid over every
+   * frame in a worker. Null for still backgrounds and whenever the GIF cannot be made — the caller
+   * then draws the still card as before (first frame of the GIF as background).
+   */
+  private async animated(
+    style: RankCardStyle,
+    W: number,
+    H: number,
+    draw: (s: RankCardStyle) => Promise<Buffer>,
+  ): Promise<Buffer | null> {
+    if (!isGifUrl(style.rankBgImageUrl)) return null;
+    try {
+      const bg = await fetchCardBackground(style.rankBgImageUrl);
+      if (!bg) return null;
+      const fg = await draw({ ...style, foregroundOnly: true });
+      const gif = await animateCardBackground(fg, bg, {
+        W,
+        H,
+        bgColor: style.rankBgColor ?? null,
+        overlayOpacity: style.rankOverlayOpacity ?? null,
+      });
+      if (!gif) this.logger.debug(`Animated card skipped (busy, too big or failed), sending still card`);
+      return gif;
+    } catch (e) {
+      this.logger.warn(`Animated card failed: ${(e as Error).message}`);
       return null;
     }
   }

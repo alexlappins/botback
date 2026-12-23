@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { isGifBuffer } from '../cards/card-animation';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   AttachmentBuilder,
@@ -432,7 +433,7 @@ export class LevelingService {
         settings,
       )
       .catch(() => null);
-    const files = png ? [new AttachmentBuilder(png, { name: 'level-up.png' })] : [];
+    const files = png ? [new AttachmentBuilder(png, { name: isGifBuffer(png) ? 'level-up.gif' : 'level-up.png' })] : [];
 
     if (settings.levelupChannelId === 'dm') {
       try {

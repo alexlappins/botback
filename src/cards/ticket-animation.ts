@@ -1,6 +1,7 @@
 import { join } from 'path';
 import { Worker } from 'worker_threads';
 
+import { withGifSlot } from './gif-slot';
 import type { TicketAnimSpec } from './ticket-gif.worker';
 
 export type { TicketAnimSpec };
@@ -8,27 +9,16 @@ export type { TicketAnimSpec };
 const TIMEOUT_MS = 12_000;
 const MAX_WAITING = 2;
 
-let running = false;
-const waiting: Array<() => void> = [];
-
 /**
  * Animated (GIF) version of a rendered ticket. Returns null whenever the GIF
  * cannot be produced in time — busy queue, timeout, worker error — and the
  * caller then sends the static PNG it already has.
  */
 export async function animateTicket(png: Buffer, spec: TicketAnimSpec): Promise<Buffer | null> {
-  if (running) {
-    if (waiting.length >= MAX_WAITING) return null; // join burst: stay static
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  }
-  running = true;
   try {
-    return await runWorker(png, spec);
+    return await withGifSlot(MAX_WAITING, () => runWorker(png, spec)); // join burst: stay static
   } catch {
     return null;
-  } finally {
-    running = false;
-    waiting.shift()?.();
   }
 }
 
