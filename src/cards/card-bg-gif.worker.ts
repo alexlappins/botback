@@ -63,6 +63,45 @@ interface GifencApi {
 export const MAX_FRAMES = 60;
 const TRANSPARENT = 255;
 
+/** 8×8 Bayer matrix, centred on 0 (−0.5…0.5). */
+const BAYER8 = (() => {
+  const m = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36,
+    14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41,
+    51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55,
+    23, 61, 29, 53, 21,
+  ];
+  return Float32Array.from(m, (v) => (v + 0.5) / 64 - 0.5);
+})();
+
+/**
+ * Ordered dither: a fixed per-pixel nudge before mapping to the palette, so gradients and glows
+ * blend instead of breaking into bands. The pattern is the same in every frame, so unchanged
+ * pixels stay identical (no shimmer, small files).
+ */
+function dither(
+  src: Uint8ClampedArray,
+  W: number,
+  H: number,
+  strength: number,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  for (let y = 0; y < H; y++) {
+    const row = (y & 7) * 8;
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const d = BAYER8[row + (x & 7)] * strength;
+      out[i] = src[i] + d;
+      out[i + 1] = src[i + 1] + d;
+      out[i + 2] = src[i + 2] + d;
+      out[i + 3] = 255;
+    }
+  }
+  return out;
+}
+/** Nudge size in 0–255 units: about one step of the palette in a smooth gradient. */
+const DITHER = 14;
+
 async function run(): Promise<void> {
   const input = workerData as CardBgGifInput;
   const { W, H } = input;
@@ -117,9 +156,15 @@ async function run(): Promise<void> {
     if (!palette) {
       // One palette for the whole loop: stable colours and a fast encode.
       palette = gifenc.quantize(rgba, 255, { format: 'rgb565' });
-      while (palette.length < 256) palette.push([0, 0, 0]);
+      // Index 255 means "unchanged" in later frames: fill spare slots with a copy of colour 0, so a
+      // pixel never lands on 255 by accident (ties go to the lower index).
+      while (palette.length < 256) palette.push([...palette[0]]);
     }
-    const index = gifenc.applyPalette(rgba, palette, 'rgb565');
+    const index = gifenc.applyPalette(
+      dither(rgba, W, H, DITHER),
+      palette,
+      'rgb565',
+    );
     let frame = index;
     if (prev) {
       // Pixels that did not change become transparent — keeps the file small.
