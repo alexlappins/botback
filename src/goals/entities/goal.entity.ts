@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-export const GOAL_TYPES = ['members', 'boosts', 'messages', 'voice', 'xp', 'manual'] as const;
+export const GOAL_TYPES = ['members', 'boosts', 'messages', 'voice', 'xp', 'manual', 'tiktok'] as const;
 export type GoalType = (typeof GOAL_TYPES)[number];
 
 /**

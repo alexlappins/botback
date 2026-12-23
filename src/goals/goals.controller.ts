@@ -113,6 +113,10 @@ export class GoalsController {
           : premiumRequired(`The free plan runs ${max} goal at a time. Premium allows up to ${MAX_ACTIVE_GOALS}, with rewards.`, { limit: max }),
       );
     }
+    if (body?.type === 'tiktok') {
+      if (!premium) throw new BadRequestException(premiumRequired('TikTok follower goals are part of Premium.'));
+      if ((await this.engine.counters(guild)).tiktok <= 0) throw new BadRequestException('Connect a TikTok account first (Stream → TikTok).');
+    }
     const input = premium ? (body ?? {}) : GoalsEngine.stripPremiumInput(body ?? {});
     const goal = await this.engine.create(guild, input);
     void this.engine.checkGuild(guild, null).catch(() => null);

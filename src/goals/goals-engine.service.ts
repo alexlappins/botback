@@ -11,6 +11,7 @@ import { LevelingService } from '../leveling/leveling.service';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
+import { TikTokAccount, TikTokLink } from '../tiktok/entities/tiktok.entities';
 import { FREE_LIMITS } from '../premium/plan-limits';
 import { GOAL_TYPES, Goal, type GoalType } from './entities/goal.entity';
 import {
@@ -33,9 +34,10 @@ const UNITS: Record<GoalType, string> = {
   voice: 'hours',
   xp: 'XP',
   manual: '',
+  tiktok: 'TikTok followers',
 };
 /** Types whose target is the absolute counter value (not "since the goal started"). */
-const ABSOLUTE: GoalType[] = ['members', 'boosts'];
+const ABSOLUTE: GoalType[] = ['members', 'boosts', 'tiktok'];
 
 export interface GuildCounters {
   members: number;
@@ -43,6 +45,8 @@ export interface GuildCounters {
   messages: number;
   voice: number;
   xp: number;
+  /** Followers of the server's connected TikTok (first one); 0 = none connected. */
+  tiktok: number;
 }
 
 export interface GoalInput {
@@ -125,6 +129,7 @@ export class GoalsEngine implements OnModuleInit {
     @InjectRepository(Goal) private readonly goalRepo: Repository<Goal>,
     @InjectRepository(UserXp) private readonly xpRepo: Repository<UserXp>,
     @InjectRepository(XpEventLog) private readonly eventRepo: Repository<XpEventLog>,
+    @InjectRepository(TikTokLink) private readonly tiktokLinks: Repository<TikTokLink>,
     @Inject(Client) private readonly client: Client,
     private readonly leveling: LevelingService,
     private readonly premium: PremiumService,
@@ -159,7 +164,24 @@ export class GoalsEngine implements OnModuleInit {
       messages: Number(row?.m ?? 0) || 0,
       voice: Math.floor((Number(row?.v ?? 0) || 0) / 60),
       xp: Number(row?.x ?? 0) || 0,
+      tiktok: await this.tiktokFollowers(guild.id),
     };
+  }
+
+  private async tiktokFollowers(guildId: string): Promise<number> {
+    try {
+      const row = await this.tiktokLinks
+        .createQueryBuilder('l')
+        .innerJoin(TikTokAccount, 'a', 'a.open_id = l.open_id')
+        .select('a.followers', 'f')
+        .where('l.guild_id = :g', { g: guildId })
+        .orderBy('l.created_at', 'ASC')
+        .limit(1)
+        .getRawOne<{ f: string }>();
+      return Number(row?.f ?? 0) || 0;
+    } catch {
+      return 0; // never let TikTok break the other goals
+    }
   }
 
   active(guildId: string): Promise<Goal[]> {
@@ -392,7 +414,7 @@ export class GoalsEngine implements OnModuleInit {
       const absolute = ABSOLUTE.includes(goal.type);
       const nextTarget = Math.min(MAX_TARGET, absolute ? target + step : step);
       // An absolute goal's next lap may start past 50% — do not announce that as news.
-      const startValue = absolute ? c[goal.type as 'members' | 'boosts'] : 0;
+      const startValue = absolute ? c[goal.type as 'members' | 'boosts' | 'tiktok'] : 0;
       next = await this.goalRepo.save(
         this.goalRepo.create({
           announced50: startValue * 2 >= nextTarget,

@@ -7,6 +7,7 @@ import {
   WebhookClient,
   type Guild,
   type MessageCreateOptions,
+  type MessageEditOptions,
   type TextChannel,
 } from 'discord.js';
 import { Repository } from 'typeorm';
@@ -24,6 +25,8 @@ const CHANNEL_WEBHOOK_LIMIT = 15;
 
 export interface SendResult {
   via: 'webhook' | 'bot';
+  /** Id of the sent message, for features that update it later (see editBotMessage). */
+  messageId?: string;
 }
 
 /**
@@ -75,19 +78,20 @@ export class BotPersonalizationService {
   ): Promise<SendResult> {
     const identity = await this.resolveIdentity(guild.id);
     if (!identity) {
-      await channel.send(payload);
-      return { via: 'bot' };
+      const m = await channel.send(payload);
+      return { via: 'bot', messageId: m?.id };
     }
 
     try {
       const hook = await this.getOrCreateWebhook(guild, channel);
       if (!hook) {
-        await channel.send(payload);
-        return { via: 'bot' };
+        const m = await channel.send(payload);
+        return { via: 'bot', messageId: m?.id };
       }
       const wc = new WebhookClient({ url: hook.webhookUrl });
+      let messageId: string | undefined;
       try {
-        await wc.send({
+        const sent = await wc.send({
           username: identity.name,
           // No own avatar → keep the Level UP face instead of Discord's default webhook picture.
           avatarURL: identity.avatarUrl ?? this.client.user?.displayAvatarURL({ extension: 'png', size: 256 }) ?? undefined,
@@ -98,10 +102,11 @@ export class BotPersonalizationService {
           // SuppressEmbeds is the only flag our senders use and webhooks accept it.
           flags: payload.flags as never,
         });
+        messageId = sent?.id;
       } finally {
         wc.destroy();
       }
-      return { via: 'webhook' };
+      return { via: 'webhook', messageId };
     } catch (e) {
       // Webhook deleted by a server admin → drop the cache entry; a retry on
       // the next send will recreate it (TZ §8.6 "если вебхук удалён").
@@ -111,8 +116,37 @@ export class BotPersonalizationService {
       this.logger.warn(
         `Webhook send failed in #${channel.name} (${guild.id}), falling back to bot: ${(e as Error).message}`,
       );
-      await channel.send(payload);
-      return { via: 'bot' };
+      const m = await channel.send(payload);
+      return { via: 'bot', messageId: m?.id };
+    }
+  }
+
+  /**
+   * Edit a message sent earlier through sendBotMessage, whichever way it went out.
+   * 'gone' = the message no longer exists (stop updating it), 'failed' = try again later.
+   */
+  async editBotMessage(guild: Guild, channel: TextChannel, messageId: string, payload: MessageEditOptions): Promise<'ok' | 'gone' | 'failed'> {
+    try {
+      const msg = await channel.messages.fetch(messageId);
+      if (msg.author.id === this.client.user?.id) {
+        await msg.edit(payload);
+        return 'ok';
+      }
+      const hook = await this.webhookRepo.findOne({ where: { guildId: guild.id, channelId: channel.id } });
+      if (!hook || msg.webhookId !== hook.webhookId) return 'gone';
+      const wc = new WebhookClient({ url: hook.webhookUrl });
+      try {
+        await wc.editMessage(messageId, payload as never);
+      } finally {
+        wc.destroy();
+      }
+      return 'ok';
+    } catch (e) {
+      const code = e instanceof DiscordAPIError ? Number(e.code) : 0;
+      // Unknown message / unknown channel / unknown webhook: nothing left to edit.
+      if (code === 10008 || code === 10003 || code === 10015) return 'gone';
+      this.logger.warn(`Edit failed in #${channel.name} (${guild.id}): ${(e as Error).message}`);
+      return 'failed';
     }
   }
 

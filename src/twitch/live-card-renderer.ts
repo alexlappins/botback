@@ -40,6 +40,8 @@ export interface LiveCardData {
   viewers: number;
   /** Twitch preview with {width}/{height} already substituted, or null. */
   previewUrl: string | null;
+  /** Other platforms reuse this card; omitted = Twitch. `host` is the address printed on the placeholder. */
+  platform?: { name: string; host: string };
 }
 
 export { DEFAULT_CARD_STYLE } from '../cards/card-style';
@@ -99,7 +101,7 @@ export async function renderLiveCard(data: LiveCardData, style: RankCardStyle): 
 
   // Stream title — up to two lines
   setFont(c, 600, 22, t.family);
-  const title = cleanName(data.title, '') || `${cleanName(data.streamer, 'Streamer')} is live on Twitch`;
+  const title = cleanName(data.title, '') || `${cleanName(data.streamer, 'Streamer')} is live on ${data.platform?.name ?? 'Twitch'}`;
   const lines = wrapText(c, title, 370, 2);
   c.fillStyle = t.ink;
   lines.forEach((ln, i) => c.fillText(ln, 76, (lines.length === 1 ? 228 : 212) + i * 30));
@@ -196,7 +198,7 @@ async function drawPreview(c: SKRSContext2D, t: Theme, data: LiveCardData, img: 
     setFont(c, 700, 16, t.family);
     fillSpaced(c, 'STREAM STARTING', cx, y + h - 62, 3, 'center');
     c.globalAlpha = 0.8;
-    const url = fitText(c, `twitch.tv/${data.login}`, w - 60, 16, 12, 600, t.family);
+    const url = fitText(c, `${data.platform?.host ?? 'twitch.tv/'}${data.login}`, w - 60, 16, 12, 600, t.family);
     c.fillText(url.text, cx, y + h - 36);
   }
   c.restore();
