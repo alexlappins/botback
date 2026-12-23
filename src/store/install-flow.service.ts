@@ -274,6 +274,8 @@ export class InstallFlowService {
         : null,
       createdAt: pending.createdAt,
       remindDm: pending.remindDm,
+      /** Store templates come with the 30-day Premium gift; made-to-order servers have their own 90-day one. */
+      giftEligible: purchase ? purchase.provider !== 'custom_order' : false,
       giftDays: pending.guildId ? await this.trials.daysLeft(pending.guildId) : null,
     };
   }
