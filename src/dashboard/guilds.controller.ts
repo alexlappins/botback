@@ -118,6 +118,12 @@ export class GuildsController {
     return this.storage.getConfig(guildId).logChannels ?? {};
   }
 
+  @Get(':id/bot-permissions')
+  async botPermissions(@Param('id') guildId: string, @Req() req: Request) {
+    await this.ensureGuildAccess(guildId, req);
+    return this.guilds.botPermissions(guildId);
+  }
+
   @Get(':id/roles')
   async getRoles(@Param('id') guildId: string, @Req() req: Request) {
     await this.ensureGuildAccess(guildId, req);

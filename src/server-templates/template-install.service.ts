@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { INSTALL_PERMISSIONS, MISSING_PERMISSIONS_PREFIX, missingBotPermissions } from '../common/bot-permissions';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   ActionRowBuilder,
@@ -108,6 +109,9 @@ export class TemplateInstallService {
 
     const template = await this.loadTemplate(templateId);
     if (!template) return { ok: false, error: 'Template not found' };
+
+    const missingPerms = missingBotPermissions(guild, INSTALL_PERMISSIONS);
+    if (missingPerms.length) return { ok: false, error: `${MISSING_PERMISSIONS_PREFIX}${missingPerms.join(',')}` };
 
     await guild.channels.fetch();
     await guild.roles.fetch();
@@ -231,6 +235,21 @@ export class TemplateInstallService {
         skipped: emptySkipped,
         warnings: [],
         errors: ['Template not found'],
+      };
+    }
+
+    // Stop before changing anything when the bot lacks the permissions the install needs
+    // (servers that added the bot with the old App Directory defaults).
+    const missingPerms = missingBotPermissions(guild, INSTALL_PERMISSIONS);
+    if (missingPerms.length) {
+      const msg = `${MISSING_PERMISSIONS_PREFIX}${missingPerms.join(',')}`;
+      return {
+        ok: false,
+        error: msg,
+        summary: emptySummary,
+        skipped: emptySkipped,
+        warnings: [],
+        errors: [msg],
       };
     }
 

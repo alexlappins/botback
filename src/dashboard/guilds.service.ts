@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client, EmbedBuilder } from 'discord.js';
 import { GuildStorageService } from '../common/storage/guild-storage.service';
+import { botReauthUrl, missingBotPermissions } from '../common/bot-permissions';
 
 function emojiToKey(emoji: string): string {
   const trimmed = emoji.trim();
@@ -309,5 +310,13 @@ export class GuildsService {
       message:
         'Discord did not allow the bot to update the hierarchy automatically. You need to drag the bot role to the top manually once.',
     };
+  }
+
+  /** Bot permissions on a server, for the dashboard "update permissions" banner. */
+  botPermissions(guildId: string): { onServer: boolean; missing: string[]; reauthUrl: string } {
+    const guild = this.client.guilds.cache.get(guildId);
+    const reauthUrl = botReauthUrl(this.clientId, guildId);
+    if (!guild) return { onServer: false, missing: [], reauthUrl };
+    return { onServer: true, missing: missingBotPermissions(guild), reauthUrl };
   }
 }
