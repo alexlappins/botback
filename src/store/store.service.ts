@@ -36,6 +36,8 @@ export interface PublicProduct {
   category: StoreCategory | null;
   tags: string[];
   coverImageUrl: string | null;
+  /** Wide banner for the install page's server preview; null = use the cover. */
+  bannerImageUrl: string | null;
   screenshots: string[];
   createdAt: Date;
 }
@@ -74,6 +76,7 @@ export class StoreService {
       category: st.category,
       tags: st.tags,
       coverImageUrl: st.coverImageUrl ?? st.screenshots[0] ?? st.template?.iconUrl ?? null,
+      bannerImageUrl: st.bannerImageUrl ?? null,
       screenshots: st.screenshots,
       createdAt: st.createdAt,
     };
@@ -266,6 +269,7 @@ export class StoreService {
     category?: StoreCategory | null;
     tags?: string[];
     coverImageUrl?: string | null;
+    bannerImageUrl?: string | null;
     screenshots?: string[];
     featured?: boolean;
     featuredOrder?: number;
@@ -297,6 +301,7 @@ export class StoreService {
     if (input.category !== undefined) row.category = input.category;
     if (input.tags !== undefined) row.tags = cleanStringArray(input.tags, 24);
     if (input.coverImageUrl !== undefined) row.coverImageUrl = input.coverImageUrl?.trim() || null;
+    if (input.bannerImageUrl !== undefined) row.bannerImageUrl = input.bannerImageUrl?.trim() || null;
     if (input.screenshots !== undefined) row.screenshots = cleanStringArray(input.screenshots, 20);
     if (input.featured !== undefined) row.featured = input.featured;
     if (input.featuredOrder !== undefined) row.featuredOrder = input.featuredOrder;
@@ -498,7 +503,7 @@ export class StoreService {
         deployedAt: p.deployedAt,
         product: st
           ? this.toPublic(st)
-          : { id: p.templateId, slug: p.templateId, name: tpl?.name ?? 'Removed product', price: p.amount, oldPrice: null, currency: p.currency, shortDescription: p.provider === 'custom_order' ? 'Made to order' : null, longDescription: null, category: null, tags: [], coverImageUrl: tpl?.iconUrl ?? null, screenshots: [], createdAt: p.createdAt },
+          : { id: p.templateId, slug: p.templateId, name: tpl?.name ?? 'Removed product', price: p.amount, oldPrice: null, currency: p.currency, shortDescription: p.provider === 'custom_order' ? 'Made to order' : null, longDescription: null, category: null, tags: [], coverImageUrl: tpl?.iconUrl ?? null, bannerImageUrl: null, screenshots: [], createdAt: p.createdAt },
         customOrder: p.provider === 'custom_order',
       };
     });

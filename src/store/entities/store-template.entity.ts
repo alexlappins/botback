@@ -71,6 +71,10 @@ export class StoreTemplate {
   @Column({ name: 'cover_image_url', type: 'text', nullable: true })
   coverImageUrl: string | null;
 
+  /** Wide banner (shown on the install page's server preview); falls back to the cover. */
+  @Column({ name: 'banner_image_url', type: 'text', nullable: true })
+  bannerImageUrl: string | null;
+
   /** Markdown. Rendered on the product detail page. */
   @Column({ name: 'long_description', type: 'text', nullable: true })
   longDescription: string | null;

@@ -186,6 +186,7 @@ export class AdminStoreController {
       category?: StoreCategory | null;
       tags?: string[];
       coverImageUrl?: string | null;
+      bannerImageUrl?: string | null;
       screenshots?: string[];
       featured?: boolean;
       featuredOrder?: number;
