@@ -938,7 +938,12 @@ export class TemplateInstallService {
       // (or replace) WelcomeConfig / GoodbyeConfig with full per-variant copies.
       options.onProgress?.('features');
       try {
-        await this.applyWelcomeGoodbye(guildId, template, guildChannelIdByName);
+        // Channels created during this install are only in channelIdByName.
+        await this.applyWelcomeGoodbye(
+          guildId,
+          template,
+          new Map([...guildChannelIdByName, ...channelIdByName]),
+        );
         summary.welcomeVariantsApplied = (template.welcomeVariants ?? []).length;
         summary.goodbyeVariantsApplied = (template.goodbyeVariants ?? []).length;
       } catch (e) {
