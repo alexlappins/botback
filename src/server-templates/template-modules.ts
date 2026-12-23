@@ -1,4 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
+import { CC_PRESETS } from '../custom-commands/custom-commands.presets';
+import { FREE_LIMITS } from '../premium/plan-limits';
 
 /** Rules of our moderation automod a template may turn on. */
 export const TPL_AUTOMOD = ['words', 'links', 'invites', 'spam', 'dupes', 'mentions', 'caps', 'emoji', 'zalgo', 'newacc'] as const;
@@ -190,6 +192,32 @@ export function cleanModules(input: unknown): TemplateModules | null {
       rewardDays: int(g.rewardDays, 0, 14, 0),
     };
   return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Template settings that need Premium. Templates must stay free-only so nothing
+ * stops working after the 30-day gift (Mike, 22.12.2026). Shown as warnings.
+ */
+export function premiumInModules(m: TemplateModules | null): string[] {
+  if (!m) return [];
+  const out: string[] = [];
+  const tk = m.tickets;
+  if (tk?.enabled) {
+    if (tk.autoClose) out.push('Tickets: auto-close is Premium — turn it off');
+    if (tk.categories.length > FREE_LIMITS.ticketTopics) out.push(`Tickets: ${tk.categories.length} topics, the free plan has ${FREE_LIMITS.ticketTopics}`);
+    for (const c of tk.categories) {
+      if (c.questions.length > FREE_LIMITS.ticketQuestions) out.push(`Tickets: "${c.name}" has ${c.questions.length} questions, the free plan asks ${FREE_LIMITS.ticketQuestions}`);
+    }
+  }
+  if (m.giveaways?.enabled && m.giveaways.streamTemplate) out.push('Giveaways: a giveaway on every stream is Premium — turn it off');
+  const cc = m.customCommands;
+  if (cc?.enabled) {
+    const total = cc.commands.length + cc.packs.reduce((n, k) => n + (CC_PRESETS[k]?.length ?? 0), 0);
+    if (total > FREE_LIMITS.customCommands) out.push(`Custom commands: up to ${total} commands, the free plan has ${FREE_LIMITS.customCommands}`);
+    if (cc.autoresponses.length > FREE_LIMITS.autoresponses) out.push(`Custom commands: ${cc.autoresponses.length} autoresponses, the free plan has ${FREE_LIMITS.autoresponses}`);
+  }
+  if (m.goal?.enabled && m.goal.rewardMultiplier > 1 && m.goal.rewardDays > 0) out.push('First goal: rewards are Premium — set the reward to none');
+  return out;
 }
 
 /** Every channel / role name the modules point to (for the template check). */

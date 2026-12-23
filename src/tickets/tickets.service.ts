@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+
+import { PremiumService } from '../premium/premium.service';
 import { Interval } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
@@ -97,7 +99,32 @@ export class TicketsService implements OnApplicationBootstrap {
     @InjectRepository(TicketCategory) readonly catRepo: Repository<TicketCategory>,
     @InjectRepository(Ticket) readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(TicketMessage) readonly msgRepo: Repository<TicketMessage>,
+    private readonly premium: PremiumService,
   ) {}
+
+  /**
+   * Settings as the bot should act on them. Free plan: Premium automation
+   * (auto-close, reminders, working hours, priority roles, saved replies) is
+   * switched off at runtime; the stored values are kept and work again when
+   * Premium returns (Free/Premium split 22.12.2026).
+   */
+  async runtimeSettings(guildId: string): Promise<TicketSettings> {
+    const s = await this.getSettings(guildId);
+    if (await this.premium.isPremium(guildId)) return s;
+    return Object.assign(Object.create(Object.getPrototypeOf(s)) as TicketSettings, s, {
+      autoClose: false,
+      nudge: false,
+      hoursOn: false,
+      priorityRoleIds: [],
+      snippets: [],
+    });
+  }
+
+  /** Form questions that are asked for this topic on the current plan. */
+  async planQuestions(guildId: string, cat: Pick<TicketCategory, 'questions'>): Promise<string[]> {
+    const max = (await this.premium.limits(guildId)).ticketQuestions;
+    return cat.questions.filter((q) => q.trim()).slice(0, max);
+  }
 
   async onApplicationBootstrap() {
     const open = await this.ticketRepo.find({ where: { status: Not('closed'), deleted: false }, select: ['id', 'channelId'] }).catch(() => []);
@@ -163,7 +190,7 @@ export class TicketsService implements OnApplicationBootstrap {
     const preset = TICKET_PRESETS[key];
     if (!preset) return this.categories(guildId);
     const have = await this.categories(guildId);
-    const room = Math.max(0, 25 - have.length);
+    const room = Math.max(0, (await this.premium.limits(guildId)).ticketTopics - have.length);
     const rows = preset.slice(0, room).map((p, i) => this.catRepo.create({ ...p, guildId, position: have.length + i }));
     await this.catRepo.save(rows);
     return this.categories(guildId);
@@ -229,7 +256,8 @@ export class TicketsService implements OnApplicationBootstrap {
 
   async publishPanel(guild: Guild, channelId: string): Promise<{ ok: boolean; error?: string; messageId?: string }> {
     const s = await this.getSettings(guild.id);
-    const cats = await this.categories(guild.id);
+    // Free plan shows the first 3 topics; extra topics stay saved for Premium.
+    const cats = (await this.categories(guild.id)).slice(0, (await this.premium.limits(guild.id)).ticketTopics);
     if (!cats.length) return { ok: false, error: 'Add at least one category first.' };
     const ch = guild.channels.cache.get(channelId);
     if (!ch || ch.type !== ChannelType.GuildText) return { ok: false, error: 'Pick a text channel.' };
@@ -285,7 +313,8 @@ export class TicketsService implements OnApplicationBootstrap {
     if (this.creating.has(key)) return fail('Your ticket is being created…');
     this.creating.add(key);
     try {
-      const s = await this.getSettings(member.guild.id);
+      const s = await this.runtimeSettings(member.guild.id);
+      const premium = await this.premium.isPremium(member.guild.id);
       const blocker = await this.openBlocker(member, cat, s);
       if (blocker) return fail(blocker);
       const guild = member.guild;
@@ -306,7 +335,7 @@ export class TicketsService implements OnApplicationBootstrap {
               userId: member.id,
               userTag: member.user.tag ?? member.user.username,
               mode: cat.mode,
-              status: cat.isApplication ? 'review' : 'open',
+              status: cat.isApplication && premium ? 'review' : 'open',
               priority: s.priorityRoleIds.some((r) => member.roles.cache.has(r)),
               answers,
               lastUserAt: new Date(),
@@ -629,7 +658,8 @@ export class TicketsService implements OnApplicationBootstrap {
     const already = have ? await this.msgRepo.find({ where: { ticketId: t.id }, select: ['createdAt'], order: { createdAt: 'DESC' }, take: 1 }) : [];
     const after = already[0]?.createdAt.getTime() ?? 0;
     const dir = join(process.cwd(), 'uploads', 'tickets', t.id);
-    let saved = 0;
+    // Saving images into the transcript is Premium; free keeps Discord's links.
+    let saved = (await this.premium.isPremium(t.guildId)) ? 0 : Number.MAX_SAFE_INTEGER;
     const rows: Partial<TicketMessage>[] = [];
     for (const m of all) {
       if (m.createdTimestamp <= after) continue;
@@ -737,7 +767,7 @@ export class TicketsService implements OnApplicationBootstrap {
     for (const [guildId, list] of byGuild) {
       const guild = this.client.guilds.cache.get(guildId);
       if (!guild) continue;
-      const s = await this.getSettings(guildId);
+      const s = await this.runtimeSettings(guildId);
       if (!s.enabled) continue;
       for (const t of list) {
         const ch = t.channelId ? guild.channels.cache.get(t.channelId) : null;

@@ -11,6 +11,8 @@ import { GuildsService } from '../dashboard/guilds.service';
 import { Goal } from '../goals/entities/goal.entity';
 import { DEFAULT_REQ, type Giveaway, type GiveawayDraft, type GiveawaySettings, type StartMode, type TemplateTrigger } from './entities/giveaway.entities';
 import { GiveawaysService } from './giveaways.service';
+import { limitsFor, premiumRequired } from '../premium/plan-limits';
+import { PremiumService } from '../premium/premium.service';
 
 const SNOWFLAKE = /^\d{17,20}$/;
 const idOrNull = (v: unknown) => (typeof v === 'string' && SNOWFLAKE.test(v) ? v : null);
@@ -80,6 +82,7 @@ export class GiveawaysController {
     private readonly gw: GiveawaysService,
     private readonly guilds: GuildsService,
     @InjectRepository(Goal) private readonly goalRepo: Repository<Goal>,
+    private readonly premium: PremiumService,
   ) {}
 
   private async guild(guildId: string, req: Request): Promise<{ guild: Guild; user: SessionUser }> {
@@ -108,7 +111,8 @@ export class GiveawaysController {
       .where('g.guild_id = :guildId', { guildId })
       .getRawMany<{ name: string }>()
       .catch(() => []);
-    return { settings: await this.gw.getSettings(guildId), goals: goals.map((g) => g.name) };
+    const premium = await this.premium.isPremium(guildId);
+    return { settings: await this.gw.getSettings(guildId), goals: goals.map((g) => g.name), premium, limits: { active: limitsFor(premium).giveawaysActive } };
   }
 
   @Put('settings')
@@ -273,6 +277,9 @@ export class GiveawaysController {
     if (keepCodes) draft.codes = existing!.draft.codes;
     const trigger: TemplateTrigger = (['manual', 'weekly', 'stream', 'goal'] as const).includes(b.trigger as TemplateTrigger) ? (b.trigger as TemplateTrigger) : 'manual';
     if (trigger === 'goal' && !str(b.goalName, 60).trim()) throw new BadRequestException('Pick the goal.');
+    if (trigger !== 'manual' && b.active !== false && !(await this.premium.isPremium(guildId))) {
+      throw new BadRequestException(premiumRequired('Automatic giveaways (every stream, weekly, when a goal is reached) are part of Premium.'));
+    }
     const row = this.gw.tplRepo.create({
       ...(existing ?? {}),
       guildId,

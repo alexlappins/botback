@@ -101,7 +101,7 @@ export class TwitchCommands {
     await interaction.deferReply({ ephemeral: true });
 
     const items = await this.admin.listForGuild(interaction.guildId);
-    const limit = this.admin.getLimit(interaction.guildId);
+    const limit = await this.admin.getLimitFor(interaction.guildId);
 
     if (items.length === 0) {
       return interaction.editReply({

@@ -19,6 +19,8 @@ import { In, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 import { DEFAULT_CARD_STYLE } from '../cards/card-style';
 import { SecurityBridge } from '../common/security-bridge.service';
 import { Goal } from '../goals/entities/goal.entity';
+import { FREE_LIMITS } from '../premium/plan-limits';
+import { PremiumService } from '../premium/premium.service';
 import { UserXp } from '../leveling/entities/user-xp.entity';
 import { XpEventLog } from '../leveling/entities/xp-event-log.entity';
 import { LevelingService } from '../leveling/leveling.service';
@@ -126,7 +128,19 @@ export class GiveawaysService implements OnModuleInit {
     @InjectRepository(ModCase) private readonly caseRepo: Repository<ModCase>,
     @InjectRepository(ViewerLink) private readonly linkRepo: Repository<ViewerLink>,
     @InjectRepository(Goal) private readonly goalRepo: Repository<Goal>,
+    private readonly premium: PremiumService,
   ) {}
+
+  /** Parts of a draft that need Premium (Free/Premium split 22.12.2026). */
+  static premiumParts(d: Pick<GiveawayDraft, 'req' | 'bonus' | 'levelBonus' | 'claim' | 'codes' | 'endWithStream'>): string[] {
+    const out: string[] = [];
+    if ((d.req?.watchMin ?? 0) > 0) out.push('watch-time condition');
+    if (d.bonus?.length || d.levelBonus) out.push('bonus entries');
+    if (d.codes?.length) out.push('codes in DMs');
+    if (d.claim) out.push('"claim the prize" button');
+    if (d.endWithStream) out.push('ending with the stream');
+    return out;
+  }
 
   onModuleInit() {
     this.bridge.streamListeners.push({
@@ -178,6 +192,14 @@ export class GiveawaysService implements OnModuleInit {
     const s = await this.getSettings(guild.id);
     if (!s.enabled) return fail('Giveaways are turned off on this server.');
     if (!draft.prize.trim()) return fail('The giveaway needs a prize.');
+    if (!(await this.premium.isPremium(guild.id))) {
+      const parts = GiveawaysService.premiumParts(draft);
+      if (parts.length) return fail(`These options are part of Level UP Premium: ${parts.join(', ')}. Turn them off or get Premium.`);
+      const running = await this.gwRepo.count({ where: { guildId: guild.id, status: In(['live', 'scheduled']) } });
+      if (running >= FREE_LIMITS.giveawaysActive) {
+        return fail(`The free plan runs ${FREE_LIMITS.giveawaysActive} giveaways at a time. End one first, or get Premium for more.`);
+      }
+    }
     const ch = draft.channelId ? guild.channels.cache.get(draft.channelId) : null;
     if (!ch?.isTextBased()) return fail('Pick a text channel for the giveaway.');
     if (mode === 'schedule' && (!opts.startsAt || opts.startsAt.getTime() < Date.now() - 60_000)) return fail('Pick a start time in the future.');
@@ -303,7 +325,9 @@ export class GiveawaysService implements OnModuleInit {
 
   async check(member: GuildMember, g: Giveaway): Promise<Check> {
     const s = await this.getSettings(member.guild.id);
-    const r = { ...DEFAULT_REQ, ...g.req };
+    const premium = await this.premium.isPremium(member.guild.id);
+    // A giveaway made on Premium keeps running after Premium ends, without its Premium parts.
+    const r = { ...DEFAULT_REQ, ...g.req, ...(premium ? {} : { watchMin: 0 }) };
     const reasons: string[] = [];
     if (s.blacklistRoleId && member.roles.cache.has(s.blacklistRoleId)) return { ok: false, reasons: ["You can't take part in giveaways on this server."] };
     if (r.roleId && !member.roles.cache.has(r.roleId)) reasons.push(`You need the <@&${r.roleId}> role.`);
@@ -334,13 +358,13 @@ export class GiveawaysService implements OnModuleInit {
     if (reasons.length) return { ok: false, reasons };
     let tickets = 1;
     const parts = ['base 1'];
-    for (const b of g.bonus) {
+    for (const b of premium ? g.bonus : []) {
       if (member.roles.cache.has(b.roleId) && b.entries > 0) {
         tickets += b.entries;
         parts.push(`+${b.entries} (<@&${b.roleId}>)`);
       }
     }
-    if (g.levelBonus && level >= 10) {
+    if (premium && g.levelBonus && level >= 10) {
       const add = Math.floor(level / 10);
       tickets += add;
       parts.push(`+${add} (level ${level})`);
@@ -624,6 +648,7 @@ export class GiveawaysService implements OnModuleInit {
     for (const t of tpls) {
       const guild = this.client.guilds.cache.get(t.guildId);
       if (!guild || !(await this.getSettings(t.guildId)).enabled) continue;
+      if (!(await this.premium.isPremium(t.guildId))) continue; // automatic giveaways are Premium; templates stay saved
       if (t.trigger === 'weekly' && weeklyDue(t)) {
         await this.tplRepo.update({ id: t.id }, { lastRunAt: new Date() });
         await this.create(guild, t.draft, { id: null, tag: 'Level UP' }, 'now', { templateId: t.id }).catch(() => null);
@@ -644,6 +669,7 @@ export class GiveawaysService implements OnModuleInit {
   async onStreamOnline(guildId: string, subId: string) {
     const s = await this.getSettings(guildId);
     if (!s.enabled) return;
+    if (!(await this.premium.isPremium(guildId))) return; // "a giveaway on every stream" is Premium
     const guild = this.client.guilds.cache.get(guildId);
     if (!guild) return;
     const tpls = await this.tplRepo.find({ where: { guildId, active: true, trigger: 'stream' } });

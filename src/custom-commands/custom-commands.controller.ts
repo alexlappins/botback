@@ -8,6 +8,8 @@ import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
 import { CC_PRESETS, presetToRow } from './custom-commands.presets';
 import { CustomCommandsService, MAX_AUTORESPONSES, MAX_COMMANDS, MAX_SLASH } from './custom-commands.service';
+import { premiumRequired } from '../premium/plan-limits';
+import { PremiumService } from '../premium/premium.service';
 import { DEFAULT_ACTION, DEFAULT_COND, type ArMode, type CcResponse, type CcSettings, type CcWhere, type CustomCommand } from './entities/custom-command.entities';
 
 const SNOWFLAKE = /^\d{17,20}$/;
@@ -107,7 +109,18 @@ export class CustomCommandsController {
     @Inject(Client) private readonly client: Client,
     private readonly cc: CustomCommandsService,
     private readonly guilds: GuildsService,
+    private readonly premium: PremiumService,
   ) {}
+
+  /** Free: 10 commands / 10 slash / 10 autoresponses; Premium: the module maximums. */
+  private async planLimits(guildId: string) {
+    const l = await this.premium.limits(guildId);
+    return {
+      commands: Math.min(MAX_COMMANDS, l.customCommands),
+      slash: Math.min(MAX_SLASH, l.customSlash),
+      autoresponses: Math.min(MAX_AUTORESPONSES, l.autoresponses),
+    };
+  }
 
   private async guild(guildId: string, req: Request): Promise<{ guild: Guild; user: SessionUser }> {
     const user = (req as Request & { user: SessionUser }).user;
@@ -152,7 +165,8 @@ export class CustomCommandsController {
       reserved: [...this.cc.reservedNames()].sort(),
       /** Roles the bot can't give or take (above its own role, or managed by an integration). */
       lockedRoleIds: [...guild.roles.cache.values()].filter((r) => r.id !== guild.id && (!r.editable || r.managed)).map((r) => r.id),
-      limits: { commands: MAX_COMMANDS, slash: MAX_SLASH, autoresponses: MAX_AUTORESPONSES },
+      premium: await this.premium.isPremium(guild.id),
+      limits: await this.planLimits(guild.id),
     };
   }
 
@@ -183,10 +197,28 @@ export class CustomCommandsController {
     if (id !== 'new' && !existing) throw new NotFoundException('Command not found');
     const row = cleanCommand(b, this.cc.reservedNames());
     await this.checkNames(guildId, row, existing?.id ?? null);
+    const premium = await this.premium.isPremium(guildId);
+    const lim = await this.planLimits(guildId);
+    // Role actions are Premium; a command that already had one keeps it.
+    if (!premium && row.action.roleId && !existing?.action.roleId) {
+      throw new BadRequestException(premiumRequired('Giving and taking roles with a command is part of Premium.'));
+    }
     if (!existing) {
       const all = await this.cc.cmdRepo.find({ where: { guildId } });
-      if (all.length >= MAX_COMMANDS) throw new BadRequestException(`A server can have up to ${MAX_COMMANDS} commands.`);
-      if (row.slash && all.filter((c) => c.slash).length >= MAX_SLASH) throw new BadRequestException(`Discord allows up to ${MAX_SLASH} slash commands per server — use a prefix command instead.`);
+      if (all.length >= lim.commands) {
+        throw new BadRequestException(
+          premium
+            ? `A server can have up to ${lim.commands} commands.`
+            : premiumRequired(`The free plan includes ${lim.commands} commands. Premium allows up to ${MAX_COMMANDS}.`, { limit: lim.commands }),
+        );
+      }
+      if (row.slash && all.filter((c) => c.slash).length >= lim.slash) {
+        throw new BadRequestException(
+          premium
+            ? `Discord allows up to ${MAX_SLASH} slash commands per server — use a prefix command instead.`
+            : premiumRequired(`The free plan includes ${lim.slash} slash commands.`, { limit: lim.slash }),
+        );
+      }
     }
     const saved = await this.cc.cmdRepo.save(existing ? { ...existing, ...row } : this.cc.cmdRepo.create({ ...row, guildId }));
     if ('counter' in b) await this.cc.cmdRepo.update({ id: saved.id }, { counter: int(b.counter, 0, 1_000_000_000, saved.counter) });
@@ -221,13 +253,15 @@ export class CustomCommandsController {
     const added: string[] = [];
     const skipped: string[] = [];
     let slashCount = all.filter((c) => c.slash).length;
+    const lim = await this.planLimits(guildId);
+    const premium = await this.premium.isPremium(guildId);
     for (const p of pack) {
       const row = presetToRow(p);
-      if (taken.has(row.name) || reserved.has(row.name) || all.length + added.length >= MAX_COMMANDS) {
+      if (taken.has(row.name) || reserved.has(row.name) || all.length + added.length >= lim.commands || (!premium && row.action.roleId)) {
         skipped.push(row.name);
         continue;
       }
-      if (row.slash && slashCount >= MAX_SLASH) row.slash = false;
+      if (row.slash && slashCount >= lim.slash) row.slash = false;
       row.aliases = row.aliases.filter((a) => !taken.has(a) && !reserved.has(a));
       await this.cc.cmdRepo.save(this.cc.cmdRepo.create({ ...row, guildId }));
       for (const n of [row.name, ...row.aliases]) taken.add(n);
@@ -245,7 +279,14 @@ export class CustomCommandsController {
     await this.guild(guildId, req);
     const existing = id === 'new' ? null : await this.cc.arRepo.findOne({ where: { id, guildId } });
     if (id !== 'new' && !existing) throw new NotFoundException('Autoresponse not found');
-    if (!existing && (await this.cc.arRepo.count({ where: { guildId } })) >= MAX_AUTORESPONSES) throw new BadRequestException(`A server can have up to ${MAX_AUTORESPONSES} autoresponses.`);
+    const lim = await this.planLimits(guildId);
+    if (!existing && (await this.cc.arRepo.count({ where: { guildId } })) >= lim.autoresponses) {
+      throw new BadRequestException(
+        (await this.premium.isPremium(guildId))
+          ? `A server can have up to ${lim.autoresponses} autoresponses.`
+          : premiumRequired(`The free plan includes ${lim.autoresponses} autoresponses. Premium allows up to ${MAX_AUTORESPONSES}.`, { limit: lim.autoresponses }),
+      );
+    }
     const row = cleanAutoresponse(b);
     const saved = await this.cc.arRepo.save(existing ? { ...existing, ...row } : this.cc.arRepo.create({ ...row, guildId }));
     this.cc.invalidate(guildId);

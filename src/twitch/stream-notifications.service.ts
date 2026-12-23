@@ -23,6 +23,7 @@ import {
 } from './entities/stream-subscription.entity';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
+import { FREE_LIMITS } from '../premium/plan-limits';
 import { TwitchHelixService, type TwitchStream, type TwitchUser } from './twitch-helix.service';
 import { LogEvent } from '../logs/entities/log-event.entity';
 import { buttonsToRow, validateTemplateButtons } from '../guild-data/template-buttons';
@@ -101,18 +102,18 @@ export class StreamNotificationsService {
 }
 
   /**
-   * Premium gate (TZ v2.1 §7): free guilds keep exactly ONE active tracked
-   * channel — the first one added (oldest createdAt). Extra channels stay in
+   * Free guilds keep the 3 oldest tracked channels active (plan-limits.ts). Extra channels stay in
    * the DB but stop notifying until premium is (re)activated. Nothing is
    * deleted; everything resumes automatically on renewal.
    */
   private async isSubActiveForPlan(sub: StreamSubscription): Promise<boolean> {
     if (await this.premium.isPremium(sub.guildId)) return true;
-    const first = await this.streamRepo.findOne({
+    const first = await this.streamRepo.find({
       where: { guildId: sub.guildId, platform: 'twitch' },
       order: { createdAt: 'ASC' },
+      take: FREE_LIMITS.twitchChannels,
     });
-    return !first || first.id === sub.id;
+    return !first.length || first.some((f) => f.id === sub.id);
   }
 
   async onStreamOnline(event: StreamOnlineEvent): Promise<void> {

@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 
 import { FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
 import { PremiumService } from '../premium/premium.service';
+import { FREE_LIMITS, PREMIUM_LIMITS } from '../premium/plan-limits';
 import { StreamSubscription } from './entities/stream-subscription.entity';
 import { TwitchHelixService } from './twitch-helix.service';
 import { TwitchSubscriptionManagerService } from './twitch-subscription-manager.service';
@@ -59,14 +60,12 @@ export class TwitchAdminService {
   }
 
   /**
-   * Plan-aware limit (TZ v2.1 §7): free = 1 tracked channel, premium = the
-   * feature-flag limit. Used by addByUsername; existing rows above the limit
+   * Plan-aware limit: free = 3 tracked channels, premium = 25 (plan-limits.ts). Used by addByUsername; existing rows above the limit
    * are never deleted — they just stop notifying (gated in
    * StreamNotificationsService) until premium returns.
    */
   async getLimitFor(guildId: string): Promise<number> {
-    if (await this.premium.isPremium(guildId)) return this.getLimit(guildId);
-    return 1;
+    return (await this.premium.limits(guildId)).twitchChannels;
   }
 
   async listForGuild(guildId: string): Promise<StreamSubscription[]> {
@@ -108,13 +107,13 @@ export class TwitchAdminService {
     });
     const limit = await this.getLimitFor(guildId);
     if (existing >= limit) {
+      const free = limit === FREE_LIMITS.twitchChannels && !(await this.premium.isPremium(guildId));
       return {
         ok: false,
-        reason: limit === 1 ? 'premium_required' : 'limit_reached',
-        message:
-          limit === 1
-            ? 'The free plan tracks one Twitch channel. Upgrade to Premium to track more.'
-            : `Channel limit reached (${limit}). Remove one before adding another.`,
+        reason: free ? 'premium_required' : 'limit_reached',
+        message: free
+          ? `The free plan tracks ${limit} Twitch channels. Upgrade to Premium to track up to ${PREMIUM_LIMITS.twitchChannels}.`
+          : `Channel limit reached (${limit}). Remove one before adding another.`,
       };
     }
 

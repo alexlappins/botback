@@ -21,6 +21,7 @@ import { CommandsService, Context, On, Once, type ContextOf } from 'necord';
 import { DataSource, Repository } from 'typeorm';
 
 import { SecurityBridge } from '../common/security-bridge.service';
+import { PremiumService } from '../premium/premium.service';
 import { GoalsEngine, goalValue } from '../goals/goals-engine.service';
 import { UserXp } from '../leveling/entities/user-xp.entity';
 import { StreamSubscription } from '../twitch/entities/stream-subscription.entity';
@@ -81,6 +82,7 @@ export class CustomCommandsService implements OnModuleInit {
     @InjectRepository(CcSettings) readonly settingsRepo: Repository<CcSettings>,
     @InjectRepository(CustomCommand) readonly cmdRepo: Repository<CustomCommand>,
     @InjectRepository(AutoResponse) readonly arRepo: Repository<AutoResponse>,
+    private readonly premium: PremiumService,
     @InjectRepository(UserXp) private readonly xpRepo: Repository<UserXp>,
     @InjectRepository(StreamSubscription) private readonly streamRepo: Repository<StreamSubscription>,
   ) {}
@@ -340,6 +342,7 @@ export class CustomCommandsService implements OnModuleInit {
   private async roleAction(cmd: CustomCommand, member: GuildMember) {
     const a = cmd.action;
     if (!a.roleId) return;
+    if (!(await this.premium.isPremium(member.guild.id))) return; // role actions are Premium; the rule stays saved
     const role = member.guild.roles.cache.get(a.roleId);
     if (!role || !role.editable || role.managed) {
       this.logger.warn(`cc ${cmd.name}: role ${a.roleId} missing or above the bot in ${member.guild.id}`);

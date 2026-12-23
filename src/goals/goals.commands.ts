@@ -30,7 +30,6 @@ class GoalAddDto {
   number?: number;
 }
 
-const PREMIUM_ONLY = 'Server goals are a Premium feature of Level UP.';
 
 @Injectable()
 export class GoalsCommands {
@@ -46,16 +45,13 @@ export class GoalsCommands {
     if (!interaction.guildId || !interaction.guild) {
       return interaction.reply({ content: 'Server only.', ephemeral: true });
     }
-    if (!(await this.premium.isPremium(interaction.guildId))) {
-      return interaction.reply({ content: PREMIUM_ONLY, ephemeral: true });
-    }
     await interaction.deferReply();
     try {
       if (dto.view === 'history') {
         const png = await this.engine.historyCard(interaction.guild);
         return await interaction.editReply({ files: [new AttachmentBuilder(png, { name: 'goal-history.png' })] });
       }
-      const goals = await this.engine.active(interaction.guildId);
+      const goals = await this.engine.running(interaction.guildId);
       if (!goals.length) {
         return await interaction.editReply('This server has no active goal yet. An admin can add one in the dashboard.');
       }
@@ -80,12 +76,9 @@ export class GoalsCommands {
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
       return interaction.reply({ content: 'You need the Manage Server permission.', ephemeral: true });
     }
-    if (!(await this.premium.isPremium(interaction.guildId))) {
-      return interaction.reply({ content: PREMIUM_ONLY, ephemeral: true });
-    }
     await interaction.deferReply({ ephemeral: true });
     try {
-      const manual = (await this.engine.active(interaction.guildId)).filter((g) => g.type === 'manual');
+      const manual = (await this.engine.running(interaction.guildId)).filter((g) => g.type === 'manual');
       if (!manual.length) return await interaction.editReply('There is no manual goal on this server.');
       const goal = manual[Math.min(manual.length, dto.number ?? 1) - 1];
       const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);

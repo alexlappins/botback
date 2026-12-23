@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import type { ServerTemplate } from './entities/server-template.entity';
-import { moduleRefs } from './template-modules';
+import { moduleRefs, premiumInModules } from './template-modules';
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -175,6 +175,10 @@ export class TemplateValidationService {
           issues.push({ severity: 'warning', target: 'modules', targetId: r.module, targetName: r.name, message: `${MODULE_LABEL[r.module] ?? r.module}: role "${r.name}" is not in the template` });
         }
       }
+    }
+
+    for (const message of premiumInModules(template.modules ?? null)) {
+      issues.push({ severity: 'warning', target: 'modules', targetId: 'premium', targetName: null, message });
     }
 
     if (!channels.length) {

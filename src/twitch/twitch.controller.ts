@@ -68,7 +68,7 @@ export class TwitchController {
   async list(@Param('guildId') guildId: string, @Req() req: Request) {
     await this.ensureAccess(guildId, req);
     const items = await this.admin.listForGuild(guildId);
-    const limit = this.admin.getLimit(guildId);
+    const limit = await this.admin.getLimitFor(guildId);
     return {
       configured: this.tokens.isConfigured(),
       limit,

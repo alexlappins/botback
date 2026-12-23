@@ -12,6 +12,7 @@ import { In, Repository } from 'typeorm';
 
 import { LogEvent } from '../logs/entities/log-event.entity';
 import { FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
+import { FREE_LIMITS } from '../premium/plan-limits';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
 import { RankCardCacheService } from './rank-card-cache.service';
@@ -495,14 +496,18 @@ export class LevelingService {
 
   async applyRoleRewards(member: GuildMember, mode: 'stack' | 'replace'): Promise<void> {
     const serverId = member.guild.id;
-    // Premium gate (TZ v2.1 §6): rules stay stored on expiry but silently stop
-    // firing; they resume the moment premium is back. Never delete the data.
-    if (!(await this.premium.isPremium(serverId))) return;
+    // Free plan: the 3 lowest-level rewards fire; the rest stay stored and
+    // resume when Premium is back (Free/Premium split 22.12.2026). Never
+    // delete the data, and never touch roles of paused rewards.
+    const isPremium = await this.premium.isPremium(serverId);
     // Watch-hours rewards (conditionType='watch_hours') are handled by the
     // WatchXpService — the classic level path must not touch them.
-    const rewards = (await this.rewardRepo.find({ where: { serverId } })).filter(
+    let rewards = (await this.rewardRepo.find({ where: { serverId } })).filter(
       (r) => (r.conditionType ?? 'level') === 'level',
     );
+    if (!isPremium) {
+      rewards = rewards.sort((a, b) => a.level - b.level).slice(0, FREE_LIMITS.roleRewards);
+    }
     if (!rewards.length) return;
 
     const xp = await this.xpRepo.findOne({ where: { serverId, discordId: member.user.id } });
@@ -699,8 +704,8 @@ export class LevelingService {
     return xpToReachLevel(level);
   }
 
-  countRoleRewardsLimitFor(serverId: string): number {
-    return this.featureFlags.getFeatureLimit(serverId, 'role_rewards_limit', 50);
+  countRoleRewardsLimitFor(serverId: string): Promise<number> {
+    return this.premium.limits(serverId).then((l) => l.roleRewards);
   }
 
   /** Touch lastActiveAt for AFK detection. Lightweight, called from voice state updates. */

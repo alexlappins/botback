@@ -22,6 +22,8 @@ import { CustomerGuard } from '../auth/customer.guard';
 import { SessionGuard } from '../auth/session.guard';
 import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
+import { limitsFor, premiumRequired } from '../premium/plan-limits';
+import { PremiumService } from '../premium/premium.service';
 import type { TicketCategory, TicketSettings } from './entities/ticket.entities';
 import { TICKET_PRESETS, type PresetKey } from './tickets.presets';
 import { TicketsService } from './tickets.service';
@@ -53,6 +55,7 @@ export class TicketsController {
     @Inject(Client) private readonly client: Client,
     private readonly tickets: TicketsService,
     private readonly guilds: GuildsService,
+    private readonly premium: PremiumService,
   ) {}
 
   private async guild(guildId: string, req: Request): Promise<Guild> {
@@ -67,7 +70,15 @@ export class TicketsController {
   @Get('settings')
   async get(@Param('guildId') guildId: string, @Req() req: Request) {
     await this.guild(guildId, req);
-    return { settings: await this.tickets.getSettings(guildId), categories: await this.tickets.categories(guildId), presets: Object.keys(TICKET_PRESETS) };
+    const premium = await this.premium.isPremium(guildId);
+    const lim = limitsFor(premium);
+    return {
+      settings: await this.tickets.getSettings(guildId),
+      categories: await this.tickets.categories(guildId),
+      presets: Object.keys(TICKET_PRESETS),
+      premium,
+      limits: { topics: lim.ticketTopics, questions: lim.ticketQuestions },
+    };
   }
 
   @Put('settings')
@@ -119,6 +130,17 @@ export class TicketsController {
     if (!Array.isArray(body.categories)) throw new BadRequestException('categories must be a list');
     if (body.categories.length > 25) throw new BadRequestException('At most 25 categories (Discord limit for a panel).');
     const existing = await this.tickets.categories(guildId);
+    // Free plan: 3 topics, 3 form questions, no applications. What a server
+    // already saved above that is kept, never cut (Free/Premium split 22.12.2026).
+    const premium = await this.premium.isPremium(guildId);
+    const lim = limitsFor(premium);
+    if (body.categories.length > Math.max(lim.ticketTopics, premium ? 0 : existing.length)) {
+      throw new BadRequestException(
+        premium
+          ? `At most ${lim.ticketTopics} topics.`
+          : premiumRequired(`The free plan includes ${lim.ticketTopics} ticket topics. Premium allows up to ${limitsFor(true).ticketTopics}.`, { limit: lim.ticketTopics }),
+      );
+    }
     const keep = new Set<string>();
     const rows: Partial<TicketCategory>[] = body.categories.map((raw, position) => {
       const c = raw as Record<string, unknown>;
@@ -144,8 +166,13 @@ export class TicketsController {
         threadChannelId,
         naming: str(c.naming, 60, 'ticket-{number}').trim() || 'ticket-{number}',
         welcome: str(c.welcome, 1500),
-        questions: Array.isArray(c.questions) ? c.questions.map((q) => str(q, 45).trim()).filter(Boolean).slice(0, 5) : [],
-        isApplication: !!c.isApplication,
+        questions: Array.isArray(c.questions)
+          ? c.questions
+              .map((q) => str(q, 45).trim())
+              .filter(Boolean)
+              .slice(0, Math.max(lim.ticketQuestions, premium ? 0 : (existing.find((e) => e.id === id)?.questions.length ?? 0)))
+          : [],
+        isApplication: premium ? !!c.isApplication : !!(c.isApplication && existing.find((e) => e.id === id)?.isApplication),
         approveRoleId: idOrNull(c.approveRoleId),
       };
     });

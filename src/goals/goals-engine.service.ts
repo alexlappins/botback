@@ -11,6 +11,7 @@ import { LevelingService } from '../leveling/leveling.service';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
 import { PremiumService } from '../premium/premium.service';
+import { FREE_LIMITS } from '../premium/plan-limits';
 import { GOAL_TYPES, Goal, type GoalType } from './entities/goal.entity';
 import {
   type GoalHistoryItem,
@@ -165,6 +166,26 @@ export class GoalsEngine implements OnModuleInit {
     return this.goalRepo.find({ where: { guildId, status: 'active' }, order: { createdAt: 'ASC' } });
   }
 
+  /**
+   * Goals that actually run right now. Free plan: only the oldest active goal
+   * runs, without rewards, milestones or the pinned board (Free/Premium split
+   * 22.12.2026). The rest stay stored and resume when Premium is back.
+   */
+  async running(guildId: string, premium?: boolean): Promise<Goal[]> {
+    const all = await this.active(guildId);
+    const isPremium = premium ?? (await this.premium.isPremium(guildId));
+    return isPremium ? all : all.slice(0, FREE_LIMITS.goals);
+  }
+
+  /** Free plan: drop reward/board/milestone fields from an edit so they are never promised. */
+  static stripPremiumInput(input: GoalInput): GoalInput {
+    const out = { ...input };
+    for (const k of ['rewardMultiplier', 'rewardDays', 'closerRoleId', 'rewardNote', 'topRoleId', 'topCount', 'xpGift', 'boardEnabled', 'announceMilestones'] as const) {
+      delete (out as Record<string, unknown>)[k];
+    }
+    return out;
+  }
+
   history(guildId: string, limit = 20): Promise<Goal[]> {
     return this.goalRepo.find({ where: { guildId, status: 'reached' }, order: { reachedAt: 'DESC' }, take: limit });
   }
@@ -283,7 +304,8 @@ export class GoalsEngine implements OnModuleInit {
   }
 
   private async checkGuildNow(guild: Guild, closer: GuildMember | null): Promise<void> {
-    const goals = await this.active(guild.id);
+    const premium = await this.premium.isPremium(guild.id);
+    const goals = await this.running(guild.id, premium);
     if (!goals.length) return;
     const c = await this.counters(guild);
     for (const goal of goals) {
@@ -292,8 +314,8 @@ export class GoalsEngine implements OnModuleInit {
         const target = Number(goal.target);
         if (target <= 0) continue;
         if (value >= target) {
-          await this.reach(guild, goal, c, ABSOLUTE.includes(goal.type) || goal.type === 'manual' ? closer : null);
-        } else if (goal.announceMilestones && goal.channelId) {
+          await this.reach(guild, goal, c, ABSOLUTE.includes(goal.type) || goal.type === 'manual' ? closer : null, premium);
+        } else if (premium && goal.announceMilestones && goal.channelId) {
           const pct = (value / target) * 100;
           if (pct >= 90 && !goal.announced90) await this.milestone(guild, goal, c, 'near');
           else if (pct >= 50 && !goal.announced50) await this.milestone(guild, goal, c, 'half');
@@ -302,7 +324,9 @@ export class GoalsEngine implements OnModuleInit {
         this.logger.warn(`Goal ${goal.id} check failed: ${(e as Error).message}`);
       }
     }
-    await this.updateBoard(guild, c).catch((e: Error) => this.logger.warn(`Goal board for ${guild.id}: ${e.message}`));
+    if (premium) {
+      await this.updateBoard(guild, c).catch((e: Error) => this.logger.warn(`Goal board for ${guild.id}: ${e.message}`));
+    }
   }
 
   private async milestone(guild: Guild, goal: Goal, c: GuildCounters, kind: 'half' | 'near'): Promise<void> {
@@ -320,7 +344,7 @@ export class GoalsEngine implements OnModuleInit {
     await this.post(guild, goal.channelId, png, `goal-${kind}.png`);
   }
 
-  private async reach(guild: Guild, goal: Goal, c: GuildCounters, closer: GuildMember | null): Promise<void> {
+  private async reach(guild: Guild, goal: Goal, c: GuildCounters, closer: GuildMember | null, premium: boolean): Promise<void> {
     const now = new Date();
     const res = await this.goalRepo
       .createQueryBuilder()
@@ -339,22 +363,24 @@ export class GoalsEngine implements OnModuleInit {
     if (!res.affected) return; // reached by a parallel pass
     const target = Number(goal.target);
 
-    // Reward
-    if (goal.rewardMultiplier > 1 && goal.rewardDays > 0) {
+    // Reward (Premium only; a free goal just closes and announces)
+    if (premium && goal.rewardMultiplier > 1 && goal.rewardDays > 0) {
       const until = new Date(now.getTime() + goal.rewardDays * 86_400_000);
       await this.goalRepo.update({ id: goal.id }, { rewardUntil: until });
       this.leveling.setXpBoost(guild.id, goal.rewardMultiplier, until);
     }
-    if (closer && goal.closerRoleId) {
+    if (premium && closer && goal.closerRoleId) {
       await closer.roles.add(goal.closerRoleId).catch((e: Error) =>
         this.logger.warn(`Goal closer role in ${guild.id}: ${e.message}`),
       );
     }
-    const top = await this.rewardTop(guild, goal, now).catch((e: Error) => {
-      this.logger.warn(`Goal top role in ${guild.id}: ${e.message}`);
-      return [] as string[];
-    });
-    if (goal.xpGift > 0) {
+    const top = !premium
+      ? []
+      : await this.rewardTop(guild, goal, now).catch((e: Error) => {
+          this.logger.warn(`Goal top role in ${guild.id}: ${e.message}`);
+          return [] as string[];
+        });
+    if (premium && goal.xpGift > 0) {
       // Runs in the background: a big server must not hold up the announcement.
       void this.giveXp(guild.id, goal, now).catch((e: Error) => this.logger.warn(`Goal XP gift in ${guild.id}: ${e.message}`));
     }
@@ -523,7 +549,6 @@ export class GoalsEngine implements OnModuleInit {
       for (const { id } of rows) {
         const guild = this.client.guilds.cache.get(id);
         if (!guild) continue;
-        if (!(await this.premium.isPremium(id))) continue; // goals pause on free, nothing is deleted
         await this.checkGuild(guild, null).catch((e: Error) => this.logger.warn(`Goals tick ${id}: ${e.message}`));
       }
     } catch (e) {
@@ -535,7 +560,6 @@ export class GoalsEngine implements OnModuleInit {
 
   /** Called for every join: lets "members" goals be closed by the member who actually arrived. */
   async onMemberJoin(member: GuildMember): Promise<void> {
-    if (!(await this.premium.isPremium(member.guild.id))) return;
     await this.checkGuild(member.guild, member);
   }
 
@@ -551,14 +575,13 @@ export class GoalsEngine implements OnModuleInit {
     nextTarget: number | null;
   } | null> {
     const guild = member.guild;
-    if (!(await this.premium.isPremium(guild.id))) return null;
     await this.checkGuild(guild, member).catch(() => null);
     const r = this.recentReach.get(guild.id);
     if (r && r.memberId === member.id && Date.now() - r.at < 60_000) {
       this.recentReach.delete(guild.id);
       return { label: r.label, current: r.target, target: r.target, fresh: true, nextTarget: r.next };
     }
-    const goal = (await this.active(guild.id)).find((g) => g.onTicket);
+    const goal = (await this.running(guild.id)).find((g) => g.onTicket);
     if (!goal) return null;
     const c = await this.counters(guild);
     return { label: goal.name, current: goalValue(goal, c), target: Number(goal.target), fresh: false, nextTarget: null };

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { GuildSubscription } from './entities/guild-subscription.entity';
+import { type PlanLimits, limitsFor } from './plan-limits';
 
 export interface PremiumStatus {
   premium: boolean;
@@ -41,6 +42,11 @@ export class PremiumService {
       this.logger.warn(`isPremium(${guildId}) lookup failed, treating as free: ${(e as Error).message}`);
       return false;
     }
+  }
+
+  /** Free or Premium limits for this guild (see plan-limits.ts). */
+  async limits(guildId: string): Promise<PlanLimits> {
+    return limitsFor(await this.isPremium(guildId));
   }
 
   /** Raw subscription row — used by billing code (Stripe portal) only. */

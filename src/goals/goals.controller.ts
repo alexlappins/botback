@@ -24,6 +24,7 @@ import { GuildsService } from '../dashboard/guilds.service';
 import { LevelingService } from '../leveling/leveling.service';
 import { PremiumService } from '../premium/premium.service';
 import type { Goal } from './entities/goal.entity';
+import { limitsFor, premiumRequired } from '../premium/plan-limits';
 import { type GoalInput, type GuildCounters, GoalsEngine, MAX_ACTIVE_GOALS, goalValue, rewardText } from './goals-engine.service';
 
 /** Dashboard API of the Premium "Goals" page. Reading is open to the server's admins; changes need Premium. */
@@ -45,12 +46,6 @@ export class GoalsController {
     const guild = this.client.guilds.cache.get(guildId);
     if (!guild) throw new NotFoundException('The bot is not on this server');
     return guild;
-  }
-
-  private async needPremium(guildId: string): Promise<void> {
-    if (!(await this.premium.isPremium(guildId))) {
-      throw new BadRequestException({ message: 'Server goals are a Premium feature.', reason: 'premium_required' });
-    }
   }
 
   private dto(g: Goal, c: GuildCounters) {
@@ -93,7 +88,7 @@ export class GoalsController {
     const boost = this.leveling.getXpBoost(guild.id);
     return {
       premium: await this.premium.isPremium(guild.id),
-      limit: MAX_ACTIVE_GOALS,
+      limit: (await this.premium.limits(guild.id)).goals,
       current: c,
       goals: active.map((g) => this.dto(g, c)),
       history: done.map((g) => this.dto(g, c)),
@@ -109,11 +104,17 @@ export class GoalsController {
   @Post()
   async create(@Param('guildId') guildId: string, @Body() body: GoalInput, @Req() req: Request) {
     const guild = await this.guild(guildId, req);
-    await this.needPremium(guildId);
-    if ((await this.engine.active(guildId)).length >= MAX_ACTIVE_GOALS) {
-      throw new BadRequestException(`A server can have up to ${MAX_ACTIVE_GOALS} active goals.`);
+    const premium = await this.premium.isPremium(guildId);
+    const max = limitsFor(premium).goals;
+    if ((await this.engine.active(guildId)).length >= max) {
+      throw new BadRequestException(
+        premium
+          ? `A server can have up to ${max} active goals.`
+          : premiumRequired(`The free plan runs ${max} goal at a time. Premium allows up to ${MAX_ACTIVE_GOALS}, with rewards.`, { limit: max }),
+      );
     }
-    const goal = await this.engine.create(guild, body ?? {});
+    const input = premium ? (body ?? {}) : GoalsEngine.stripPremiumInput(body ?? {});
+    const goal = await this.engine.create(guild, input);
     void this.engine.checkGuild(guild, null).catch(() => null);
     return { id: goal.id, ...(await this.payload(guild)) };
   }
@@ -140,8 +141,9 @@ export class GoalsController {
     @Req() req: Request,
   ) {
     const guild = await this.guild(guildId, req);
-    await this.needPremium(guildId);
-    const goal = await this.engine.update(guildId, goalId, body ?? {});
+    const premium = await this.premium.isPremium(guildId);
+    const input = premium ? (body ?? {}) : GoalsEngine.stripPremiumInput(body ?? {});
+    const goal = await this.engine.update(guildId, goalId, input);
     if (!goal) throw new NotFoundException('Goal not found');
     void this.engine.checkGuild(guild, null).catch(() => null);
     return { id: goal.id, ...(await this.payload(guild)) };
@@ -158,8 +160,7 @@ export class GoalsController {
   @Post(':goalId/test')
   async test(@Param('guildId') guildId: string, @Param('goalId') goalId: string, @Req() req: Request) {
     const guild = await this.guild(guildId, req);
-    await this.needPremium(guildId);
-    const goal = (await this.engine.active(guildId)).find((g) => g.id === goalId);
+    const goal = (await this.engine.running(guildId)).find((g) => g.id === goalId);
     if (!goal) throw new NotFoundException('Goal not found');
     const channel = goal.channelId ? guild.channels.cache.get(goal.channelId) : null;
     if (!channel?.isTextBased()) throw new BadRequestException('Pick a channel for announcements first.');

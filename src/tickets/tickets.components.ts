@@ -35,12 +35,14 @@ import { Repository } from 'typeorm';
 
 import { ModCase } from '../moderation/entities/moderation.entities';
 import { ModerationService } from '../moderation/moderation.service';
+import { PremiumService } from '../premium/premium.service';
 import { UserXp } from '../leveling/entities/user-xp.entity';
 import { ViewerLink } from '../twitch/entities/twitch-features.entities';
 import { Ticket, TicketCategory } from './entities/ticket.entities';
 import { TK, TicketsService } from './tickets.service';
 
 const eph = { flags: MessageFlags.Ephemeral } as const;
+const PREMIUM_LINE = '⭐ This is part of Level UP Premium. A server admin can turn it on at https://lvl-up.bot/premium';
 
 /** /reply snippet suggestions from the dashboard. */
 @Injectable()
@@ -50,7 +52,7 @@ export class SnippetAutocomplete extends AutocompleteInterceptor {
   }
   async transformOptions(i: AutocompleteInteraction) {
     if (!i.guildId) return i.respond([]).catch(() => undefined);
-    const s = await this.tickets.getSettings(i.guildId);
+    const s = await this.tickets.runtimeSettings(i.guildId);
     const q = String(i.options.getFocused() ?? '').toLowerCase();
     const list = s.snippets.filter((x) => !q || x.name.toLowerCase().includes(q) || x.text.toLowerCase().includes(q)).slice(0, 25);
     return i.respond(list.map((x) => ({ name: `${x.name} — ${x.text}`.slice(0, 100), value: x.name.slice(0, 100) }))).catch(() => undefined);
@@ -89,6 +91,7 @@ export class TicketsComponents {
     @InjectRepository(UserXp) private readonly xpRepo: Repository<UserXp>,
     @InjectRepository(ViewerLink) private readonly linkRepo: Repository<ViewerLink>,
     @InjectRepository(ModCase) private readonly caseRepo: Repository<ModCase>,
+    private readonly premium: PremiumService,
   ) {}
 
   // ── opening ──────────────────────────────────────────────
@@ -113,7 +116,7 @@ export class TicketsComponents {
     const s = await this.tickets.getSettings(i.guildId);
     const blocker = await this.tickets.openBlocker(i.member, cat, s);
     if (blocker) return i.reply({ content: blocker, ...eph });
-    const qs = cat.questions.filter((q) => q.trim()).slice(0, 5);
+    const qs = await this.tickets.planQuestions(i.guildId, cat);
     if (qs.length) {
       const modal = new ModalBuilder().setCustomId(`${TK}/form/${cat.id}`).setTitle(`${cat.name}`.slice(0, 45));
       qs.forEach((q, n) =>
@@ -140,7 +143,7 @@ export class TicketsComponents {
     if (!i.inCachedGuild()) return;
     const cat = await this.tickets.catRepo.findOne({ where: { id: catId, guildId: i.guildId } });
     if (!cat) return i.reply({ content: 'This topic no longer exists.', ...eph });
-    const qs = cat.questions.filter((q) => q.trim()).slice(0, 5);
+    const qs = await this.tickets.planQuestions(i.guildId, cat);
     const answers = qs.map((q, n) => ({ q, a: (i.fields.getTextInputValue(`q${n}`) ?? '').slice(0, 1000) }));
     await i.deferReply(eph);
     const r = await this.tickets.open(i.member, cat, answers);
@@ -393,6 +396,7 @@ export class TicketsComponents {
   async cPriority(@Context() [i]: SlashCommandContext, @Options() d: PriorityDto) {
     const x = await this.here(i);
     if (!x) return;
+    if (!(await this.premium.isPremium(x.t.guildId))) return i.reply({ content: PREMIUM_LINE, ...eph });
     await this.tickets.ticketRepo.update({ id: x.t.id }, { priority: d.on });
     return i.reply({ content: d.on ? '⭐ Marked as priority.' : 'Priority removed.', ...eph });
   }
@@ -402,7 +406,8 @@ export class TicketsComponents {
   async cReply(@Context() [i]: SlashCommandContext, @Options() d: ReplyDto) {
     const x = await this.here(i);
     if (!x) return;
-    const s = await this.tickets.getSettings(x.t.guildId);
+    const s = await this.tickets.runtimeSettings(x.t.guildId);
+    if (!(await this.premium.isPremium(x.t.guildId))) return i.reply({ content: PREMIUM_LINE, ...eph });
     const sn = s.snippets.find((v) => v.name === d.snippet);
     if (!sn) return i.reply({ content: 'No saved reply with this name.', ...eph });
     await this.tickets.onTicketMessage({ channelId: i.channelId, author: i.user, system: false } as never);

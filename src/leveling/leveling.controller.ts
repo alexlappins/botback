@@ -26,6 +26,7 @@ import { SessionGuard } from '../auth/session.guard';
 import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
 import { FeatureFlagsService } from '../common/feature-flags/feature-flags.service';
+import { limitsFor, premiumRequired } from '../premium/plan-limits';
 
 import { IgnoredUser } from './entities/ignored-user.entity';
 import { NoXpChannel } from './entities/no-xp-channel.entity';
@@ -122,7 +123,7 @@ export class LevelingController {
       noXpChannels: noChannels,
       ignoredUsers: ignored,
       limits: {
-        roleRewards: this.featureFlags.getFeatureLimit(guildId, 'role_rewards_limit', 50),
+        roleRewards: (await this.premiumSvc.limits(guildId)).roleRewards,
       },
       warnings: { roleHierarchy: roleHierarchyWarnings },
     };
@@ -262,15 +263,21 @@ export class LevelingController {
     @Req() req: Request,
   ) {
     await this.ensureAccess(guildId, req);
-    // Premium gate (TZ v2.1 §6). Existing rules stay in the DB — only editing
-    // is blocked while free; the runtime apply is gated in LevelingService.
-    if (!(await this.premiumSvc.isPremium(guildId))) {
-      throw new BadRequestException({ message: 'Role Rewards is a Premium feature.', reason: 'premium_required' });
-    }
-    const limit = this.featureFlags.getFeatureLimit(guildId, 'role_rewards_limit', 50);
+    // Free plan: up to 3 level role rewards (Free/Premium split 22.12.2026).
+    // A server that already has more (e.g. Premium ended) may keep and edit
+    // them but not add new ones; only the 3 lowest levels fire on free.
+    const premium = await this.premiumSvc.isPremium(guildId);
     const incoming = Array.isArray(body?.rewards) ? body.rewards : [];
-    if (incoming.length > limit) {
-      throw new BadRequestException(`Too many role rewards (limit: ${limit})`);
+    const planLimit = limitsFor(premium).roleRewards;
+    if (incoming.length > planLimit) {
+      const had = premium ? 0 : await this.rewardRepo.count({ where: { serverId: guildId } });
+      if (premium || incoming.length > had) {
+        throw new BadRequestException(
+          premium
+            ? `Too many role rewards (limit: ${planLimit})`
+            : premiumRequired(`The free plan includes ${planLimit} role rewards. Premium removes the limit.`, { limit: planLimit }),
+        );
+      }
     }
     // De-dupe by level (each level can have only one reward)
     const byLevel = new Map<number, { id?: string; level: number; roleId: string }>();
