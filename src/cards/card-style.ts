@@ -13,6 +13,7 @@ export function normCardFont(v: unknown): string {
 /** Card colours for a server that has never touched its rank-card settings. */
 export const DEFAULT_CARD_STYLE = {
   rankBgImageUrl: null,
+  rankBgTallImageUrl: null,
   rankBgColor: '#1a1a1a',
   rankOverlayOpacity: 40,
   rankPrimaryTextColor: '#FFFFFF',

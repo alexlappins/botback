@@ -159,6 +159,7 @@ export class LevelingController {
       'watchXpDailyCap',
       'roleRewardsMode',
       'rankBgImageUrl',
+      'rankBgTallImageUrl',
       'rankBgColor',
       'rankOverlayOpacity',
       'rankPrimaryTextColor',

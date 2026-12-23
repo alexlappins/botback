@@ -187,6 +187,7 @@ export class TemplateLevelingDeployService {
       targetSettings.voiceXpAfkMinutes = tplSettings.voiceXpAfkMinutes;
       targetSettings.roleRewardsMode = tplSettings.roleRewardsMode;
       targetSettings.rankBgImageUrl = tplSettings.rankBgImageUrl;
+      targetSettings.rankBgTallImageUrl = tplSettings.rankBgTallImageUrl ?? null;
       targetSettings.rankBgColor = tplSettings.rankBgColor;
       targetSettings.rankOverlayOpacity = tplSettings.rankOverlayOpacity;
       targetSettings.rankPrimaryTextColor = tplSettings.rankPrimaryTextColor;

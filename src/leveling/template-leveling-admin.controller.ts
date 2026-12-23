@@ -161,6 +161,7 @@ export class TemplateLevelingAdminController {
       'voiceXpAfkMinutes',
       'roleRewardsMode',
       'rankBgImageUrl',
+      'rankBgTallImageUrl',
       'rankBgColor',
       'rankOverlayOpacity',
       'rankPrimaryTextColor',

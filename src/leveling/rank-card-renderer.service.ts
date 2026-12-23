@@ -47,7 +47,7 @@ export type RankCardStyle = Pick<
   | 'rankProgressColor'
   | 'rankProgressBgColor'
 > &
-  Partial<Pick<ServerLevelingSettings, 'rankCardStyle' | 'rankCardFont'>> & {
+  Partial<Pick<ServerLevelingSettings, 'rankCardStyle' | 'rankCardFont' | 'rankBgTallImageUrl'>> & {
     /** Draw the card without its backdrop (used to lay it over animated background frames). */
     foregroundOnly?: boolean;
   };
@@ -75,9 +75,11 @@ export class RankCardRendererService {
   async renderLeaderboard(data: LeaderboardCardData, style: RankCardStyle): Promise<Buffer | null> {
     try {
       const load = (url: string) => this.avatars.get(url);
-      const gif = await this.animated(style, 1024, 600, (s) => renderLeaderboardCard(data, s, load));
+      // The leaderboard is taller: it uses its own background when the server set one.
+      const tall = style.rankBgTallImageUrl ? { ...style, rankBgImageUrl: style.rankBgTallImageUrl } : style;
+      const gif = await this.animated(tall, 1024, 600, (s) => renderLeaderboardCard(data, s, load));
       if (gif) return gif;
-      return await renderLeaderboardCard(data, style, load);
+      return await renderLeaderboardCard(data, tall, load);
     } catch (e) {
       this.logger.warn(`Leaderboard card render failed: ${(e as Error).message}`);
       return null;

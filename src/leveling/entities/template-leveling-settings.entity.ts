@@ -70,6 +70,10 @@ export class TemplateLevelingSettings {
   @Column({ name: 'rank_bg_image_url', type: 'varchar', length: 1024, nullable: true })
   rankBgImageUrl: string | null;
 
+  /** Optional background for the taller leaderboard card (falls back to rankBgImageUrl). */
+  @Column({ name: 'rank_bg_tall_image_url', type: 'varchar', length: 1024, nullable: true })
+  rankBgTallImageUrl: string | null;
+
   @Column({ name: 'rank_bg_color', type: 'varchar', length: 16, default: '#1a1a1a' })
   rankBgColor: string;
 
