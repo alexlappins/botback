@@ -279,8 +279,9 @@ export class TemplateModulesInstaller {
           channelId: needChannel(goal.channelName, 'Goal'),
           rewardMultiplier: goal.rewardMultiplier,
           rewardDays: goal.rewardDays,
-          boardEnabled: !!goal.channelName,
-          announceMilestones: true,
+          // Templates stay free-only (Mike, 22.12.2026): the board and 50%/90% announcements are Premium.
+          boardEnabled: false,
+          announceMilestones: false,
           announceReached: true,
           afterReach: 'finish',
         });

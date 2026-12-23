@@ -47,6 +47,18 @@ export class StripeService {
     }
   }
 
+  /**
+   * This Stripe subscription is the one behind the guild's Premium row. A
+   * cancelled old subscription must not switch off Premium that now comes
+   * from Discord, the template gift or an admin grant.
+   */
+  private async ownsRow(guildId: string, subId: string): Promise<boolean> {
+    const row = await this.premium.getSubscriptionRow(guildId);
+    if (!row) return true;
+    if (row.externalId === subId) return true;
+    return row.provider === 'stripe' && !row.externalId;
+  }
+
   /** The yearly price exists (the pricing page shows the yearly plan only then). */
   hasYearly(): boolean {
     return Boolean(this.stripe && this.config.get<string>('STRIPE_PRICE_ID_YEARLY'));
@@ -290,6 +302,7 @@ export class StripeService {
         // canceled/unpaid/past_due beyond grace turn it off at period end
         // naturally because isPremium checks currentPeriodEnd.
         const on = sub.status === 'active' || sub.status === 'trialing';
+        if (!on && !(await this.ownsRow(guildId, sub.id))) return; // Premium now comes from elsewhere (Discord, gift, admin)
         await this.premium.setPremium(guildId, on, {
           provider: 'stripe',
           externalId: sub.id,
@@ -301,6 +314,10 @@ export class StripeService {
         const sub = event.data.object;
         const guildId = sub.metadata?.guildId;
         if (!guildId) return;
+        if (!(await this.ownsRow(guildId, sub.id))) {
+          this.logger.log(`Old Stripe subscription ${sub.id} ended for ${guildId}; Premium comes from elsewhere now, left as is`);
+          return;
+        }
         await this.premium.setPremium(guildId, false, {
           provider: 'stripe',
           externalId: sub.id,
