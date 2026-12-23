@@ -36,6 +36,10 @@ export class PendingInstall {
   @Column({ type: 'text', nullable: true })
   error: string | null;
 
+  /** "Remind me in DMs" about the Premium gift — off unless the buyer ticks it (Discord Developer Policy). */
+  @Column({ name: 'remind_dm', type: 'boolean', default: false })
+  remindDm: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

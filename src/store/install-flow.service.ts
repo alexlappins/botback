@@ -13,6 +13,7 @@ import { StoreTemplate } from './entities/store-template.entity';
 import { BotEventsService } from '../dev-panel/bot-events.service';
 import { CustomOrdersService } from './custom-orders.service';
 import { StartHereService } from '../server-templates/start-here.service';
+import { PremiumTrialService } from '../premium/trial/premium-trial.service';
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000; // §3: pending lives 24h
 
@@ -41,6 +42,7 @@ export class InstallFlowService {
     private readonly templateInstall: TemplateInstallService,
     private readonly customOrders: CustomOrdersService,
     private readonly startHere: StartHereService,
+    private readonly trials: PremiumTrialService,
     private readonly config: ConfigService,
     @Inject(Client) private readonly client: Client,
   ) {}
@@ -216,6 +218,11 @@ export class InstallFlowService {
       await this.purchaseRepo.save(purchase);
       // Setup checklist for the owner in a private channel (best effort).
       await this.startHere.post(pending.guildId, purchase.templateId, pending.discordUserId);
+      // 30 days of Premium with the template (made-to-order servers get their own 90-day gift below).
+      if (purchase.provider !== 'custom_order') {
+        const gift = await this.trials.start(pending.guildId, { templateId: purchase.templateId, ownerId: pending.discordUserId, dmOptIn: pending.remindDm });
+        this.logger.log(`Premium gift for ${pending.guildId}: ${gift.note}`);
+      }
       pending.status = 'completed';
       pending.progress = 'done';
       await this.pendingRepo.save(pending);
@@ -266,6 +273,21 @@ export class InstallFlowService {
         ? `https://discord.com/oauth2/authorize?client_id=${clientId}&scope=bot%20applications.commands&permissions=8`
         : null,
       createdAt: pending.createdAt,
+      remindDm: pending.remindDm,
+      giftDays: pending.guildId ? await this.trials.daysLeft(pending.guildId) : null,
     };
+  }
+
+  /** "Remind me in DMs" checkbox on the install page. */
+  async setRemind(pendingId: string, userId: string, on: boolean) {
+    const pending = await this.pendingRepo.findOne({ where: { id: pendingId, discordUserId: userId } });
+    if (!pending) throw new NotFoundException('Install not found');
+    pending.remindDm = !!on;
+    await this.pendingRepo.save(pending);
+    if (pending.guildId) {
+      const trial = await this.trials.find(pending.guildId);
+      if (trial && trial.ownerId === userId) await this.trials.setDmOptIn(pending.guildId, !!on);
+    }
+    return this.getStatus(pendingId, userId);
   }
 }

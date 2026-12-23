@@ -16,7 +16,8 @@ import {
 
 type Lang = 'en' | 'uk' | 'ru' | 'es' | 'pt';
 
-const CHANNEL_NAME = '📌・start-here';
+export const START_HERE_CHANNEL = '📌・start-here';
+const CHANNEL_NAME = START_HERE_CHANNEL;
 
 /** "Already working" line for templates that ship bot modules. */
 const READY: Record<Lang, { title: string; mod: Record<'moderation' | 'tickets' | 'giveaways' | 'customCommands' | 'goal', string> }> = {

@@ -12,6 +12,9 @@ import { PremiumController } from './premium.controller';
 import { PremiumService } from './premium.service';
 import { StripeService } from './stripe.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
+import { DiscordEntitlementsService } from './discord-entitlements.service';
+import { PremiumTrial } from './trial/premium-trial.entity';
+import { PremiumTrialService } from './trial/premium-trial.service';
 
 /**
  * @Global so any module (commands, listeners, controllers) can inject
@@ -24,7 +27,7 @@ import { StripeWebhookController } from './stripe-webhook.controller';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([GuildSubscription, SubscriptionAuditLog, PremiumPayment]),
+    TypeOrmModule.forFeature([GuildSubscription, SubscriptionAuditLog, PremiumPayment, PremiumTrial]),
     forwardRef(() => DashboardModule),
     // Business events for the dev dashboard feed (stage 2).
     forwardRef(() => DevPanelModule),
@@ -33,7 +36,7 @@ import { StripeWebhookController } from './stripe-webhook.controller';
     forwardRef(() => StoreModule),
   ],
   controllers: [PremiumController, StripeWebhookController, AdminSubscriptionsController],
-  providers: [PremiumService, StripeService],
-  exports: [PremiumService, StripeService],
+  providers: [PremiumService, StripeService, PremiumTrialService, DiscordEntitlementsService],
+  exports: [PremiumService, StripeService, PremiumTrialService, DiscordEntitlementsService],
 })
 export class PremiumModule {}

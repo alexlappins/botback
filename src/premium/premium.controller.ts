@@ -8,6 +8,7 @@ import type { SessionUser } from '../auth/session.serializer';
 import { GuildsService } from '../dashboard/guilds.service';
 import { PremiumService } from './premium.service';
 import { StripeService } from './stripe.service';
+import { PremiumTrialService } from './trial/premium-trial.service';
 
 @Controller('api/guilds/:guildId/premium')
 @UseGuards(SessionGuard, CustomerGuard)
@@ -16,6 +17,7 @@ export class PremiumController {
     private readonly premium: PremiumService,
     private readonly guilds: GuildsService,
     private readonly stripe: StripeService,
+    private readonly trials: PremiumTrialService,
   ) {}
 
   private async ensureAccess(guildId: string, req: Request): Promise<void> {
@@ -30,15 +32,18 @@ export class PremiumController {
   @Get()
   async getStatus(@Param('guildId') guildId: string, @Req() req: Request) {
     await this.ensureAccess(guildId, req);
-    return this.premium.getStatus(guildId);
+    const status = await this.premium.getStatus(guildId);
+    // The dashboard banner ("Premium: N days left") and the pricing page need to know about the gift.
+    const giftDays = await this.trials.daysLeft(guildId);
+    return { ...status, trial: giftDays !== null, trialDaysLeft: giftDays, yearly: this.stripe.hasYearly() };
   }
 
   /** Start a Stripe Checkout for this guild's Premium subscription. */
   @Post('checkout')
-  async checkout(@Param('guildId') guildId: string, @Req() req: Request) {
+  async checkout(@Param('guildId') guildId: string, @Body() body: { plan?: string } | undefined, @Req() req: Request) {
     await this.ensureAccess(guildId, req);
     const user = (req as Request & { user: SessionUser }).user;
-    const url = await this.stripe.createCheckoutSession(guildId, user.id);
+    const url = await this.stripe.createCheckoutSession(guildId, user.id, body?.plan === 'year' ? 'year' : 'month');
     return { url };
   }
 

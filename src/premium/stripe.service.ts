@@ -47,6 +47,11 @@ export class StripeService {
     }
   }
 
+  /** The yearly price exists (the pricing page shows the yearly plan only then). */
+  hasYearly(): boolean {
+    return Boolean(this.stripe && this.config.get<string>('STRIPE_PRICE_ID_YEARLY'));
+  }
+
   isConfigured(): boolean {
     return Boolean(
       this.stripe &&
@@ -56,10 +61,11 @@ export class StripeService {
   }
 
   /** Stripe-hosted checkout page URL for subscribing a guild to Premium. */
-  async createCheckoutSession(guildId: string, userId: string): Promise<string> {
+  async createCheckoutSession(guildId: string, userId: string, plan: 'month' | 'year' = 'month'): Promise<string> {
     if (!this.stripe) throw new BadRequestException('Payments are not configured on this bot');
-    const priceId = this.config.get<string>('STRIPE_PRICE_ID');
-    if (!priceId) throw new BadRequestException('STRIPE_PRICE_ID is not configured');
+    // Monthly: STRIPE_PRICE_ID. Yearly: STRIPE_PRICE_ID_YEARLY (until it is set, the year option is hidden).
+    const priceId = plan === 'year' ? this.config.get<string>('STRIPE_PRICE_ID_YEARLY') : this.config.get<string>('STRIPE_PRICE_ID');
+    if (!priceId) throw new BadRequestException(plan === 'year' ? 'The yearly plan is not available yet' : 'STRIPE_PRICE_ID is not configured');
 
     const frontend = this.config.get<string>('FRONTEND_URL', 'http://localhost:5173');
     const session = await this.stripe.checkout.sessions.create({

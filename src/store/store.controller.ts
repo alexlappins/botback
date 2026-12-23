@@ -6,6 +6,7 @@ import {
   Header,
   Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -139,6 +140,14 @@ export class StoreController {
   installStatus(@Req() req: Request, @Param('id') id: string) {
     const user = (req as Request & { user: SessionUser }).user;
     return this.installFlow.getStatus(id, user.id);
+  }
+
+  /** "Remind me in DMs" about the Premium gift (opt-in, off by default). */
+  @Put('installs/:id/remind')
+  @UseGuards(SessionGuard, CustomerGuard)
+  installRemind(@Req() req: Request, @Param('id') id: string, @Body() body: { on?: boolean }) {
+    const user = (req as Request & { user: SessionUser }).user;
+    return this.installFlow.setRemind(id, user.id, body?.on === true);
   }
 
   /** Manual "I've added the bot — start installation" trigger. */
