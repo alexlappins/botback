@@ -152,13 +152,19 @@ export class TemplateAccessAdminController {
       this.templateRepo.find({ select: ['id', 'name'] }),
     ]);
     const nameById = new Map(templates.map((t) => [t.id, t.name]));
+    // Installs through "My purchases" are recorded on the purchase, not on the access row.
+    const deployed = await this.dataSource.query<{ user_id: string; template_id: string; guild_id: string }[]>(
+      `SELECT DISTINCT ON (user_id, template_id) user_id, template_id, deployed_guild_id AS guild_id
+       FROM purchases WHERE deployed_guild_id IS NOT NULL ORDER BY user_id, template_id, deployed_at DESC NULLS LAST`,
+    );
+    const guildByPair = new Map(deployed.map((d) => [`${d.user_id}:${d.template_id}`, d.guild_id]));
     return rows.map((r) => ({
       userId: r.userId,
       userTag: this.client.users.cache.get(r.userId)?.tag ?? null,
       templateId: r.templateId,
       templateName: nameById.get(r.templateId) ?? 'Removed template',
       grantedAt: r.grantedAt,
-      installedGuildId: r.installedGuildId,
+      installedGuildId: r.installedGuildId ?? guildByPair.get(`${r.userId}:${r.templateId}`) ?? null,
     }));
   }
 
@@ -168,14 +174,40 @@ export class TemplateAccessAdminController {
     const templateId = body?.templateId?.trim();
     if (!userId || !templateId) throw new BadRequestException('userId and templateId required');
     const existing = await this.accessRepo.findOne({ where: { userId, templateId } });
-    if (existing) return existing;
-    const row = this.accessRepo.create({ userId, templateId });
-    return this.accessRepo.save(row);
+    const row = existing ?? (await this.accessRepo.save(this.accessRepo.create({ userId, templateId })));
+    await this.ensureManualPurchase(userId, templateId);
+    return row;
+  }
+
+  /**
+   * Orders delivered by hand (Etsy, gifts): give the buyer a zero-price purchase,
+   * so the server shows up in "My purchases" and installs exactly like a shop
+   * order (install page, #start-here, 30-day Premium gift). Granting again only
+   * adds another one when every earlier purchase has already been installed.
+   */
+  private async ensureManualPurchase(userId: string, templateId: string): Promise<void> {
+    await this.dataSource.query(
+      `INSERT INTO purchases (user_id, template_id, provider, amount, currency, status, product_id, template_version_id)
+       SELECT $1::varchar, $2::uuid, 'manual', 0, 'USD', 'paid',
+              (SELECT id FROM store_templates WHERE template_id = $2::uuid LIMIT 1),
+              (SELECT id FROM template_versions WHERE template_id = $2::uuid ORDER BY version DESC LIMIT 1)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM purchases
+         WHERE user_id = $1::varchar AND template_id = $2::uuid AND status = 'paid' AND deployed_guild_id IS NULL
+       )`,
+      [userId, templateId],
+    );
   }
 
   @Delete(':userId/:templateId')
   async revoke(@Param('userId') userId: string, @Param('templateId') templateId: string) {
     await this.accessRepo.delete({ userId, templateId });
+    // Close only a hand-given purchase that was never installed; paid orders are never touched here.
+    await this.dataSource.query(
+      `UPDATE purchases SET status = 'refunded'
+       WHERE user_id = $1 AND template_id = $2 AND provider = 'manual' AND status = 'paid' AND deployed_guild_id IS NULL`,
+      [userId, templateId],
+    );
     return { ok: true };
   }
 }
