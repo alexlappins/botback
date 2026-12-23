@@ -20,7 +20,7 @@ import { DEFAULT_CARD_STYLE } from '../cards/card-style';
 import { LevelingService } from '../leveling/leveling.service';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
 import { BotPersonalizationService } from '../personalization/bot-personalization.service';
-import { limitsFor, premiumRequired } from '../premium/plan-limits';
+import { PREMIUM_LIMITS, limitsFor, premiumRequired } from '../premium/plan-limits';
 import { PremiumService } from '../premium/premium.service';
 import { renderLiveCard } from '../twitch/live-card-renderer';
 import { decryptToken, encryptToken } from '../twitch/token-crypto';
@@ -253,9 +253,9 @@ export class TikTokService {
     const max = limitsFor(await this.premium.isPremium(guildId)).tiktokAccounts;
     if ((await this.links.count({ where: { guildId } })) >= max) {
       throw new BadRequestException(
-        max > 1
+        max >= PREMIUM_LIMITS.tiktokAccounts
           ? `Up to ${max} TikTok accounts per server.`
-          : premiumRequired('The free plan connects 1 TikTok account. Premium allows up to 3.', { limit: max }),
+          : premiumRequired(`The free plan connects ${max} TikTok accounts. Premium allows up to ${PREMIUM_LIMITS.tiktokAccounts}.`, { limit: max }),
       );
     }
     const token = randomBytes(24).toString('base64url');
@@ -483,7 +483,6 @@ export class TikTokService {
       return { png: await renderLiveCard(this.liveData(who, ''), style), sample: !acc };
     }
     const list = acc ? await this.latest(acc).catch(() => [] as TikTokVideo[]) : [];
-    const premium = await this.premium.isPremium(guildId);
     if (kind === 'recap' && acc && list.length) return { png: await renderRecapCard(await this.recapData(acc), style), sample: false };
     const real = list[0];
     const v: TikTokVideo = real ?? {
@@ -556,7 +555,7 @@ export class TikTokService {
         sample: true,
       };
     }
-    const growing = premium && s.pulse;
+    const growing = s.pulse;
     if (real) {
       const post = await this.posts.findOne({ where: { guildId, videoId: real.id } });
       return { png: await renderVideoCard(this.videoCard(who, real, post?.history ?? [], growing), style), sample: false };

@@ -42,12 +42,12 @@ export function spanText(ms: number): string {
 
 /**
  * How often a posted card may refresh, by the video's time on air:
- * every pass for 2 hours, hourly for a day, every 3 hours until 72 h, then never.
+ * every pass for 2 hours, hourly for a day, every 3 hours until the plan's limit (24 h free, 72 h Premium), then never.
  */
-export const PULSE_HOURS = 72;
-export function pulseDue(postedAt: Date, lastEditAt: Date | null, now: number): boolean {
+export const PULSE_HOURS = { free: 24, premium: 72 };
+export function pulseDue(postedAt: Date, lastEditAt: Date | null, now: number, hours: number): boolean {
   const age = now - postedAt.getTime();
-  if (age > PULSE_HOURS * 3_600_000) return false;
+  if (age > hours * 3_600_000) return false;
   const since = now - (lastEditAt ?? postedAt).getTime();
   if (age < 2 * 3_600_000) return since >= 8 * 60_000;
   if (age < 24 * 3_600_000) return since >= 58 * 60_000;

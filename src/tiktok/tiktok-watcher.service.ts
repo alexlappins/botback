@@ -7,7 +7,7 @@ import type { TikTokAccount, TikTokLink, TikTokPost, TikTokSettings } from './en
 import type { TikTokVideo } from './tiktok-api.service';
 import { renderMilestoneCard, renderRecapCard, renderVideoCard } from './tiktok-cards';
 import { TikTokService } from './tiktok.service';
-import { FOLLOWER_MILESTONES, VIEW_MILESTONES, compact, defuse, pulseDue, reachedMilestone, spanText } from './tiktok.util';
+import { FOLLOWER_MILESTONES, VIEW_MILESTONES, PULSE_HOURS, compact, defuse, pulseDue, reachedMilestone, spanText } from './tiktok.util';
 
 const DAY = 86_400_000;
 /** Never more than this many videos per server in one check. */
@@ -111,7 +111,7 @@ export class TikTokWatcher {
       const id = (claim.raw as { id: string }[])[0]?.id;
       if (!id) continue;
       try {
-        const messageId = await this.tt.send(guild, s.channelId, await this.tt.videoMessage(guild.id, s, acc, v, premium && s.pulse));
+        const messageId = await this.tt.send(guild, s.channelId, await this.tt.videoMessage(guild.id, s, acc, v, s.pulse));
         await this.tt.posts.update({ id }, { messageId });
         if (s.lastError) await this.setError(guild.id, s, null);
       } catch (e) {
@@ -151,7 +151,13 @@ export class TikTokWatcher {
       if (history !== p.history) Object.assign(patch, { history, views: String(v.views) });
 
       const drawn = this.numbers(v);
-      if (premium && s.pulse && p.look === 'card' && p.messageId && drawn !== p.drawn && pulseDue(p.postedAt, p.editedAt, Date.now())) {
+      if (
+        s.pulse &&
+        p.look === 'card' &&
+        p.messageId &&
+        drawn !== p.drawn &&
+        pulseDue(p.postedAt, p.editedAt, Date.now(), PULSE_HOURS[premium ? 'premium' : 'free'])
+      ) {
         const png = await renderVideoCard(this.tt.videoCard(acc, v, history, true), await this.tt.style(guild.id));
         const r = await this.tt.edit(guild, p.channelId, p.messageId, { files: [new AttachmentBuilder(png, { name: 'tiktok.png' })], attachments: [] });
         patch.editedAt = new Date();

@@ -33,7 +33,7 @@ export const FREE_LIMITS: PlanLimits = {
   roleRewards: 3,
   goals: 1,
   twitchChannels: 3,
-  tiktokAccounts: 1,
+  tiktokAccounts: 6,
   ticketTopics: 3,
   ticketQuestions: 3,
   giveawaysActive: 2,
@@ -46,7 +46,7 @@ export const PREMIUM_LIMITS: PlanLimits = {
   roleRewards: 50,
   goals: 5,
   twitchChannels: 25,
-  tiktokAccounts: 3,
+  tiktokAccounts: 25,
   ticketTopics: 25,
   ticketQuestions: 5,
   giveawaysActive: 1000, // no practical cap on Premium

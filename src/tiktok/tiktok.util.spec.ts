@@ -1,4 +1,16 @@
-import { FOLLOWER_MILESTONES, VIEW_MILESTONES, clock, compact, defuse, fillTemplate, parseUsername, pingText, pulseDue, reachedMilestone, spanText } from './tiktok.util';
+import {
+  FOLLOWER_MILESTONES,
+  VIEW_MILESTONES,
+  clock,
+  compact,
+  defuse,
+  fillTemplate,
+  parseUsername,
+  pingText,
+  pulseDue,
+  reachedMilestone,
+  spanText,
+} from './tiktok.util';
 
 describe('tiktok.util', () => {
   it('rounds down, never up', () => {
@@ -18,7 +30,12 @@ describe('tiktok.util', () => {
     for (const s of ['@everyone', '@here', '<@&123456>', '<@123456>', 'hi @everyone\n@here']) expect(defuse(s)).not.toMatch(/@everyone|@here|<@/);
   });
   it('reads usernames and links', () => {
-    expect(['@Luna.Plays', 'luna_plays', 'https://www.tiktok.com/@luna?lang=en', 'tiktok.com/@luna/video/1'].map(parseUsername)).toEqual(['luna.plays', 'luna_plays', 'luna', 'luna']);
+    expect(['@Luna.Plays', 'luna_plays', 'https://www.tiktok.com/@luna?lang=en', 'tiktok.com/@luna/video/1'].map(parseUsername)).toEqual([
+      'luna.plays',
+      'luna_plays',
+      'luna',
+      'luna',
+    ]);
     expect(['', 'a', 'https://evil.com/@luna', 'two words', 5].map(parseUsername)).toEqual([null, null, null, null, null]);
   });
   it('builds pings and templates', () => {
@@ -29,10 +46,12 @@ describe('tiktok.util', () => {
   it('refreshes often at first, then rarely, then never', () => {
     const h = 3_600_000;
     const t0 = new Date(0);
-    expect(pulseDue(t0, null, 10 * 60_000)).toBe(true);
-    expect(pulseDue(t0, new Date(5 * h), 5.5 * h)).toBe(false);
-    expect(pulseDue(t0, new Date(5 * h), 6 * h)).toBe(true);
-    expect(pulseDue(t0, new Date(30 * h), 32 * h)).toBe(false);
-    expect(pulseDue(t0, null, 73 * h)).toBe(false);
+    expect(pulseDue(t0, null, 10 * 60_000, 72)).toBe(true);
+    expect(pulseDue(t0, new Date(5 * h), 5.5 * h, 72)).toBe(false);
+    expect(pulseDue(t0, new Date(5 * h), 6 * h, 72)).toBe(true);
+    expect(pulseDue(t0, new Date(30 * h), 32 * h, 72)).toBe(false);
+    expect(pulseDue(t0, null, 73 * h, 72)).toBe(false);
+    expect(pulseDue(t0, null, 23 * h, 24)).toBe(true);
+    expect(pulseDue(t0, null, 25 * h, 24)).toBe(false);
   });
 });

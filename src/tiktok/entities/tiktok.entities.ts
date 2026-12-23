@@ -108,7 +108,7 @@ export class TikTokSettings {
   @Column({ type: 'varchar', length: 8, default: 'card' })
   look: string;
 
-  /** Premium: refresh the numbers on the posted card for 72 h. */
+  /** Refresh the numbers on the posted card: 24 h on the free plan, 72 h on Premium. */
   @Column({ type: 'boolean', default: true })
   pulse: boolean;
 
