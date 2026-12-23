@@ -17,6 +17,8 @@ export interface PlanLimits {
   tiktokAccounts: number;
   /** YouTube channels that post. */
   youtubeChannels: number;
+  /** Kick streamers that are announced. */
+  kickChannels: number;
   /** Ticket topics (categories) per server. */
   ticketTopics: number;
   /** Questions in a ticket topic's form. */
@@ -37,6 +39,7 @@ export const FREE_LIMITS: PlanLimits = {
   twitchChannels: 3,
   tiktokAccounts: 6,
   youtubeChannels: 12,
+  kickChannels: 15,
   ticketTopics: 3,
   ticketQuestions: 3,
   giveawaysActive: 2,
@@ -51,6 +54,7 @@ export const PREMIUM_LIMITS: PlanLimits = {
   twitchChannels: 25,
   tiktokAccounts: 25,
   youtubeChannels: 50,
+  kickChannels: 50,
   ticketTopics: 25,
   ticketQuestions: 5,
   giveawaysActive: 1000, // no practical cap on Premium

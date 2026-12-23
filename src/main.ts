@@ -44,6 +44,11 @@ async function bootstrap() {
     '/api/youtube/webhook',
     express.raw({ type: '*/*', limit: '1mb' }),
   );
+  // Kick webhook: the signature covers the raw body.
+  app.use(
+    '/api/kick/webhook',
+    express.raw({ type: '*/*', limit: '1mb' }),
+  );
   // Stripe webhook: same story — signature verification needs the raw buffer.
   app.use(
     '/api/stripe/webhook',

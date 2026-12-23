@@ -59,7 +59,7 @@ export interface YtMilestoneData {
 
 const W = 1024;
 
-function setup(H: number, style: RankCardStyle) {
+export function setup(H: number, style: RankCardStyle) {
   ensureCardFonts();
   const canvas = createCanvas(W, H);
   const c = canvas.getContext('2d');
@@ -72,7 +72,7 @@ function setup(H: number, style: RankCardStyle) {
   return { canvas, c, t: buildTheme(style, null), load };
 }
 
-function badge(c: SKRSContext2D, t: Theme, x: number, y: number, text: string, col: Rgb, dot: boolean): number {
+export function badge(c: SKRSContext2D, t: Theme, x: number, y: number, text: string, col: Rgb, dot: boolean, ink = '#ffffff'): number {
   setFont(c, 700, 15, t.family);
   let w = 28 + (dot ? 18 : 0);
   for (const ch of text) w += c.measureText(ch).width + 2;
@@ -83,7 +83,7 @@ function badge(c: SKRSContext2D, t: Theme, x: number, y: number, text: string, c
   c.fillStyle = css(col);
   c.fill();
   c.restore();
-  c.fillStyle = '#ffffff';
+  c.fillStyle = ink;
   if (dot) {
     c.beginPath();
     c.arc(x + 17, y + 15, 5, 0, Math.PI * 2);
@@ -95,7 +95,7 @@ function badge(c: SKRSContext2D, t: Theme, x: number, y: number, text: string, c
   return w;
 }
 
-function tile(c: SKRSContext2D, t: Theme, x: number, y: number, w: number, label: string, value: string, hot: boolean): void {
+export function tile(c: SKRSContext2D, t: Theme, x: number, y: number, w: number, label: string, value: string, hot: boolean): void {
   c.save();
   cutPath(c, x, y, w, 72, 10);
   c.fillStyle = hot ? css(t.acc, 0.2) : 'rgba(255,255,255,0.07)';
@@ -115,7 +115,7 @@ function tile(c: SKRSContext2D, t: Theme, x: number, y: number, w: number, label
 }
 
 /** 16:9 thumbnail in a glowing frame, never covered by anything. */
-function screen(c: SKRSContext2D, t: Theme, img: Image | null, x: number, y: number, w: number, glow: Rgb): void {
+export function screen(c: SKRSContext2D, t: Theme, img: Image | null, x: number, y: number, w: number, glow: Rgb): void {
   const h = (w * 9) / 16;
   c.save();
   c.shadowColor = css(glow, 0.55);
@@ -151,7 +151,7 @@ function screen(c: SKRSContext2D, t: Theme, img: Image | null, x: number, y: num
   c.restore();
 }
 
-function creatorLine(c: SKRSContext2D, t: Theme, x: number, y: number, maxW: number, d: { creator: string; handle: string }): void {
+export function creatorLine(c: SKRSContext2D, t: Theme, x: number, y: number, maxW: number, d: { creator: string; handle: string }): void {
   c.save();
   softShadow(c);
   c.textAlign = 'left';

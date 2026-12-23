@@ -26,6 +26,7 @@ import { CustomCommandsModule } from './custom-commands/custom-commands.module';
 import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
 import { TwitchModule } from './twitch/twitch.module';
+import { KickModule } from './kick/kick.module';
 import { TikTokModule } from './tiktok/tiktok.module';
 import { YouTubeModule } from './youtube/youtube.module';
 import { PremiumModule } from './premium/premium.module';
@@ -82,6 +83,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     TwitchModule,
     TikTokModule,
     YouTubeModule,
+    KickModule,
   ],
   controllers: [AppController],
   providers: [AppService],
