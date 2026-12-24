@@ -70,6 +70,16 @@ export class TikTokApiService {
     return Boolean(this.key && this.secret && this.config.get<string>('TWITCH_TOKEN_KEY'));
   }
 
+  /**
+   * Until TikTok approves the app only our own test accounts can sign in, so
+   * TIKTOK_TEST_GUILDS (server ids, comma separated) keeps "Connect" off everywhere else.
+   * Remove the variable once the app is approved.
+   */
+  openFor(guildId: string): boolean {
+    const only = this.config.get<string>('TIKTOK_TEST_GUILDS', '').split(',').map((x) => x.trim()).filter(Boolean);
+    return this.configured() && (!only.length || only.includes(guildId));
+  }
+
   redirectUri(): string {
     return `${this.config.get<string>('PUBLIC_BASE_URL', '').replace(/\/$/, '')}/api/tiktok/oauth/callback`;
   }

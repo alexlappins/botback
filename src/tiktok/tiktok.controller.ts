@@ -81,7 +81,7 @@ export class TikTokController {
     const accs = links.length ? await this.tt.accounts.find({ where: { openId: In(links.map((l) => l.openId)) } }) : [];
     const limit = limitsFor(premium).tiktokAccounts;
     return {
-      configured: this.tt.api.configured(),
+      configured: this.tt.api.openFor(guild.id),
       premium,
       limit,
       lastError: s.lastError,
@@ -126,7 +126,7 @@ export class TikTokController {
   @Get('connect')
   async connect(@Param('guildId') guildId: string, @Req() req: Request, @Res() res: Response) {
     const { user } = await this.guild(guildId, req);
-    if (!this.tt.api.configured()) return res.redirect(`${this.tt.frontend()}/tiktok?tt=off`);
+    if (!this.tt.api.openFor(guildId)) return res.redirect(`${this.tt.frontend()}/tiktok?tt=off`);
     const { state, nonce } = this.tt.makeState({ g: guildId, u: user.id });
     setNonce(res, nonce);
     return res.redirect(this.tt.api.authorizeUrl(state));
@@ -135,7 +135,7 @@ export class TikTokController {
   @Post('invite')
   async invite(@Param('guildId') guildId: string, @Req() req: Request) {
     const { user } = await this.guild(guildId, req);
-    if (!this.tt.api.configured()) throw new BadRequestException('TikTok connection is not available yet.');
+    if (!this.tt.api.openFor(guildId)) throw new BadRequestException('TikTok connection is not available yet.');
     return this.tt.createInvite(guildId, user.id);
   }
 
@@ -237,7 +237,7 @@ export class TikTokPublicController {
   @Get('invites/:token/start')
   async start(@Param('token') token: string, @Res() res: Response) {
     const inv = await this.tt.validInvite(token);
-    if (!inv || !this.tt.api.configured()) return res.redirect(`${this.tt.frontend()}/connect/tiktok/done?r=expired`);
+    if (!inv || !this.tt.api.openFor(inv.guildId)) return res.redirect(`${this.tt.frontend()}/connect/tiktok/done?r=expired`);
     const { state, nonce } = this.tt.makeState({ g: inv.guildId, t: inv.token });
     setNonce(res, nonce);
     return res.redirect(this.tt.api.authorizeUrl(state));
