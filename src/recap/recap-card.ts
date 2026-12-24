@@ -17,7 +17,6 @@ const MEDALS: Rgb[] = [
   { r: 208, g: 216, b: 230 },
   { r: 224, g: 158, b: 110 },
 ];
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
 export interface RecapStat {
   label: string;
@@ -31,9 +30,10 @@ export interface WeekRecapData {
   period: string;
   /** Up to four. */
   stats: RecapStat[];
-  /** Minutes on air for Monday … Sunday. */
-  days: { twitch: number; youtube: number }[];
+  /** Minutes on Twitch for each of the seven days; empty = no streams, no chart. */
+  days: { label: string; min: number }[];
   top: { name: string; avatar: string | null; xp: number }[];
+  /** YouTube's own numbers, kept apart from everything else (YouTube's rules). */
   best: { title: string; thumbUrl: string | null; views: number; line: string } | null;
 }
 
@@ -45,11 +45,14 @@ function heading(c: SKRSContext2D, t: Theme, text: string, x: number, y: number)
   fillSpaced(c, text, x, y, 2.4, 'left');
 }
 
-const onAir = (min: number): string => (min < 60 ? `${min}m` : `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`);
+export const onAir = (min: number): string => (min < 60 ? `${min}m` : `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`);
 
-/** The week of a server on one card, 1024 wide; the video row is left out when there was no video. */
+/** The week of a server on one card, 1024 wide. Rows with nothing to show are left out. */
 export async function renderWeekRecap(d: WeekRecapData, style: RankCardStyle, loadAvatar?: ImageLoader): Promise<Buffer> {
-  const H = d.best ? 860 : 640;
+  const top = d.top.slice(0, 3);
+  const middle = d.days.length > 0 || top.length > 0;
+  const videoY = middle ? 610 : 320;
+  const H = d.best ? videoY + 250 : middle ? 640 : 340;
   const { canvas, c, t, load } = setup(H, style);
   await drawBackground(c, style, load, W, H);
   drawPanel(c, t, 36, 36, W - 72, H - 72, 30, false);
@@ -99,56 +102,36 @@ export async function renderWeekRecap(d: WeekRecapData, style: RankCardStyle, lo
   });
 
   // Hours on air by day
-  const mid = 560;
-  const base = 520;
-  const tall = 128;
-  heading(c, t, 'ON AIR', L, 316);
-  const both = d.days.some((x) => x.twitch) && d.days.some((x) => x.youtube);
-  if (both) {
-    let lx = L + 96;
-    for (const [col, label] of [[TWITCH, 'Twitch'], [YOUTUBE, 'YouTube']] as [Rgb, string][]) {
-      c.fillStyle = css(col);
-      c.beginPath();
-      c.arc(lx, 311, 5, 0, Math.PI * 2);
+  const split = d.days.length > 0 && top.length > 0;
+  const mid = split ? 560 : L;
+  if (d.days.length) {
+    const base = 520;
+    const tall = 128;
+    heading(c, t, 'ON AIR ON TWITCH', L, 316);
+    const most = Math.max(60, ...d.days.map((x) => x.min));
+    const step = ((split ? mid - 26 : R + 14) - L) / d.days.length;
+    d.days.forEach((x, i) => {
+      const bx = L + i * step;
+      const w = step - 14;
+      c.textAlign = 'center';
+      c.fillStyle = x.min ? t.ink : t.sub;
+      setFont(c, 700, 13, t.family);
+      c.fillText(x.label, bx + w / 2, base + 26);
+      cutPath(c, bx, base - tall, w, tall, 8);
+      c.fillStyle = 'rgba(255,255,255,0.06)';
       c.fill();
-      c.fillStyle = t.sub;
-      setFont(c, 600, 14, t.family);
-      c.fillText(label, lx + 11, 316);
-      lx += 30 + c.measureText(label).width;
-    }
+      if (!x.min) return;
+      const h = Math.max(12, (x.min / most) * tall);
+      cutPath(c, bx, base - h, w, h, Math.min(8, h / 2));
+      c.fillStyle = css(TWITCH, 0.9);
+      c.fill();
+      c.fillStyle = t.ink;
+      c.fillText(fitText(c, onAir(x.min), step + 2, 14, 10, 700, t.family).text, bx + w / 2, base - tall - 10);
+    });
   }
-  const most = Math.max(60, ...d.days.map((x) => x.twitch + x.youtube));
-  const step = (mid - 40 - L) / 7;
-  d.days.forEach((x, i) => {
-    const bx = L + i * step;
-    const w = step - 14;
-    const total = x.twitch + x.youtube;
-    c.textAlign = 'center';
-    c.fillStyle = total ? t.ink : t.sub;
-    setFont(c, 700, 13, t.family);
-    c.fillText(DAYS[i], bx + w / 2, base + 26);
-    cutPath(c, bx, base - tall, w, tall, 8);
-    c.fillStyle = 'rgba(255,255,255,0.06)';
-    c.fill();
-    if (!total) return;
-    const h = Math.max(12, (total / most) * tall);
-    c.save();
-    cutPath(c, bx, base - h, w, h, Math.min(8, h / 2));
-    c.clip();
-    const yh = (x.youtube / total) * h;
-    c.fillStyle = css(TWITCH, 0.9);
-    c.fillRect(bx, base - h, w, h - yh);
-    c.fillStyle = css(YOUTUBE, 0.9);
-    c.fillRect(bx, base - yh, w, yh);
-    c.restore();
-    c.fillStyle = t.ink;
-    const label = fitText(c, onAir(total), step + 2, 14, 10, 700, t.family);
-    c.fillText(label.text, bx + w / 2, base - tall - 10);
-  });
 
   // Most active members
-  heading(c, t, 'MOST ACTIVE', mid, 316);
-  const top = d.top.slice(0, 3);
+  if (top.length) heading(c, t, 'MOST ACTIVE', mid, 316);
   for (let i = 0; i < top.length; i++) {
     const y = 336 + i * 70;
     cutPath(c, mid, y, R - mid, 60, 10);
@@ -171,11 +154,11 @@ export async function renderWeekRecap(d: WeekRecapData, style: RankCardStyle, lo
 
   // Best video
   if (d.best) {
-    const y = 610;
+    const y = videoY;
     const vw = 284;
     screen(c, t, d.best.thumbUrl ? await load(d.best.thumbUrl) : null, L + 4, y, vw, YOUTUBE);
     const x = L + vw + 40;
-    heading(c, t, 'BEST VIDEO', x, y + 18);
+    heading(c, t, 'BEST VIDEO ON YOUTUBE', x, y + 18);
     c.save();
     softShadow(c);
     c.fillStyle = t.ink;

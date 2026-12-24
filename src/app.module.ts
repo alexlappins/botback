@@ -24,6 +24,7 @@ import { TicketsModule } from './tickets/tickets.module';
 import { BirthdaysModule } from './birthdays/birthdays.module';
 import { GiveawaysModule } from './giveaways/giveaways.module';
 import { PollsModule } from './polls/polls.module';
+import { RecapModule } from './recap/recap.module';
 import { CustomCommandsModule } from './custom-commands/custom-commands.module';
 import { LevelingModule } from './leveling/leveling.module';
 import { FeatureFlagsModule } from './common/feature-flags/feature-flags.module';
@@ -79,6 +80,7 @@ import { DevPanelModule } from './dev-panel/dev-panel.module';
     GiveawaysModule,
     PollsModule,
     BirthdaysModule,
+    RecapModule,
     CustomCommandsModule,
     FeatureFlagsModule,
     PremiumModule,

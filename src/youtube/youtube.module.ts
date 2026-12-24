@@ -20,5 +20,6 @@ import { YouTubeWatcher } from './youtube-watcher.service';
   imports: [TypeOrmModule.forFeature(YOUTUBE_ENTITIES), DashboardModule, LevelingModule],
   controllers: [YouTubeController, YouTubeWebhookController],
   providers: [YouTubeApiService, YouTubeService, YouTubeWatcher, YouTubeCommands],
+  exports: [YouTubeService],
 })
 export class YouTubeModule {}

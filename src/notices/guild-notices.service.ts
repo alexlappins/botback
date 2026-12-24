@@ -28,6 +28,7 @@ export const KIND_PATH: Record<DeliveryKind, string> = {
   kick: '/kick',
   scheduled: '/server-messages',
   birthdays: '/birthdays',
+  recap: '/recap',
 };
 
 /**

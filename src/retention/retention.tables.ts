@@ -16,6 +16,8 @@ export const PURGE: Record<string, 'guild_id' | 'server_id'> = {
   giveaway_settings: 'guild_id',
   giveaways: 'guild_id',
   giveaway_templates: 'guild_id',
+  recap_settings: 'guild_id',
+  twitch_sessions: 'guild_id',
   polls: 'guild_id',
   poll_settings: 'guild_id',
   birthdays: 'guild_id',
