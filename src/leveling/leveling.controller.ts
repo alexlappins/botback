@@ -277,7 +277,7 @@ export class LevelingController {
         throw new BadRequestException(
           premium
             ? `Too many role rewards (limit: ${planLimit})`
-            : premiumRequired(`The free plan includes ${planLimit} role rewards. Premium removes the limit.`, { limit: planLimit }),
+            : premiumRequired(`The free plan includes ${planLimit} role rewards. Premium raises it to 50.`, { limit: planLimit }),
         );
       }
     }

@@ -298,15 +298,17 @@ export class StripeService {
         const sub = event.data.object;
         const guildId = sub.metadata?.guildId;
         if (!guildId) return;
-        // active/trialing keep premium (period end still bounds it);
-        // canceled/unpaid/past_due beyond grace turn it off at period end
-        // naturally because isPremium checks currentPeriodEnd.
-        const on = sub.status === 'active' || sub.status === 'trialing';
+        // active/trialing keep premium (period end still bounds it).
+        // past_due = the renewal charge failed and Stripe is retrying: Terms §4.6
+        // promise 7 days to fix the card, so Premium stays until then. A later
+        // successful charge (invoice.paid) sets the full period again.
+        const graceUntil = sub.status === 'past_due' ? this.graceEndOf(sub) : null;
+        const on = sub.status === 'active' || sub.status === 'trialing' || graceUntil !== null;
         if (!on && !(await this.ownsRow(guildId, sub.id))) return; // Premium now comes from elsewhere (Discord, gift, admin)
         await this.premium.setPremium(guildId, on, {
           provider: 'stripe',
           externalId: sub.id,
-          currentPeriodEnd: this.periodEndOf(sub),
+          currentPeriodEnd: graceUntil ?? this.periodEndOf(sub),
         });
         return;
       }
@@ -452,6 +454,13 @@ export class StripeService {
     const itemEnd = sub.items?.data?.[0]?.current_period_end;
     const ts = legacy ?? itemEnd;
     return ts ? new Date(ts * 1000) : null;
+  }
+
+  /** Unpaid renewal: Premium works 7 more days from the start of the unpaid period (Terms §4.6). */
+  private graceEndOf(sub: Stripe.Subscription): Date | null {
+    const legacy = (sub as unknown as { current_period_start?: number }).current_period_start;
+    const ts = legacy ?? sub.items?.data?.[0]?.current_period_start;
+    return ts ? new Date((ts + 7 * 86_400) * 1000) : null;
   }
 
   private subscriptionIdFromInvoice(invoice: Stripe.Invoice): string | null {

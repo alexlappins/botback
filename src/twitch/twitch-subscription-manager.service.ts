@@ -8,7 +8,7 @@ import { Client } from 'discord.js';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 
 import { PlatformEventSubscription } from './entities/platform-event-subscription.entity';
 import { StreamSubscription } from './entities/stream-subscription.entity';
@@ -74,8 +74,19 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
 
   /** Drop and recreate both EventSub subs for one streamer (dashboard button). */
   async resubscribe(stream: StreamSubscription): Promise<void> {
-    await this.removeSubscriptionsFor(stream.id);
+    const old = (await this.platformSubRepo.find({ where: { streamSubscriptionId: stream.id } })).filter((r) => r.platformSubscriptionId);
+    await this.removeSubscriptionsFor(stream.id, true);
     await this.ensureSubscriptionsFor(stream);
+    // Other servers with the same streamer now use the new subscription.
+    for (const o of old) {
+      const now = await this.platformSubRepo.findOne({ where: { streamSubscriptionId: stream.id, eventType: o.eventType } });
+      if (now?.platformSubscriptionId) {
+        await this.platformSubRepo.update(
+          { platformSubscriptionId: o.platformSubscriptionId!, eventType: o.eventType },
+          { platformSubscriptionId: now.platformSubscriptionId },
+        );
+      }
+    }
   }
 
   /** Create stream.online + stream.offline subs for a new DB row. */
@@ -90,10 +101,16 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
   }
 
   /** Delete all platform-side subs for a stream-subscription row, then drop our mapping. */
-  async removeSubscriptionsFor(streamSubscriptionId: string): Promise<void> {
+  async removeSubscriptionsFor(streamSubscriptionId: string, force = false): Promise<void> {
     const rows = await this.platformSubRepo.find({ where: { streamSubscriptionId } });
     for (const r of rows) {
       if (r.platformSubscriptionId) {
+        // Twitch keeps one subscription per streamer: other servers that follow
+        // the same streamer use it too, so delete it only with the last one.
+        const shared = force ? 0 : await this.platformSubRepo.count({
+          where: { platformSubscriptionId: r.platformSubscriptionId, streamSubscriptionId: Not(streamSubscriptionId) },
+        });
+        if (shared) continue;
         try {
           await this.helix.deleteEventSubSubscription(r.platformSubscriptionId);
         } catch (e) {
@@ -228,13 +245,35 @@ export class TwitchSubscriptionManagerService implements OnApplicationBootstrap 
         }),
       );
     }
-    const created = await this.helix.createWebhookSubscription({
-      type,
-      version: '1',
-      condition: { broadcaster_user_id: stream.platformUserId },
-      callback: this.callbackUrl(),
-      secret: this.config.getOrThrow<string>('TWITCH_WEBHOOK_SECRET'),
-    });
+    const create = () =>
+      this.helix.createWebhookSubscription({
+        type,
+        version: '1',
+        condition: { broadcaster_user_id: stream.platformUserId },
+        callback: this.callbackUrl(),
+        secret: this.config.getOrThrow<string>('TWITCH_WEBHOOK_SECRET'),
+      });
+    let created: Awaited<ReturnType<typeof create>>;
+    try {
+      created = await create();
+    } catch (e) {
+      // 409: another server already follows this streamer. Twitch allows one
+      // subscription per streamer and event, and it serves every server.
+      if (!/→ 409\b/.test((e as Error).message)) throw e;
+      const same = (await this.helix.listEventSubSubscriptions()).find(
+        (r) =>
+          r.type === type &&
+          r.transport.callback === this.callbackUrl() &&
+          r.condition.broadcaster_user_id === stream.platformUserId,
+      );
+      if (!same) throw e;
+      if (same.status === 'enabled' || same.status.startsWith('webhook_callback_verification_pending')) {
+        created = same;
+      } else {
+        await this.helix.deleteEventSubSubscription(same.id);
+        created = await create();
+      }
+    }
     row.platformSubscriptionId = created.id;
     await this.platformSubRepo.save(row);
     this.logger.log(

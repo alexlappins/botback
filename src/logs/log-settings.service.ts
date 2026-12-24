@@ -34,6 +34,8 @@ export interface PresetSettingsInput {
 export class LogSettingsService implements OnModuleInit {
   private readonly logger = new Logger(LogSettingsService.name);
   private cache = new Map<string, LogSettings>();
+  /** Last write per guild: a template install sets several channels at once. */
+  private writes = new Map<string, Promise<unknown>>();
 
   constructor(
     @InjectRepository(LogSettings)
@@ -108,7 +110,19 @@ export class LogSettingsService implements OnModuleInit {
     return row;
   }
 
+  /** One write at a time per guild; parallel first writes would each insert a row and lose presets. */
   async update(guildId: string, input: PresetSettingsInput): Promise<LogSettings> {
+    const prev = this.writes.get(guildId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.applyUpdate(guildId, input));
+    this.writes.set(guildId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.writes.get(guildId) === run) this.writes.delete(guildId);
+    }
+  }
+
+  private async applyUpdate(guildId: string, input: PresetSettingsInput): Promise<LogSettings> {
     const row = await this.getOrCreate(guildId);
     if (input.singleChannelMode !== undefined) row.singleChannelMode = input.singleChannelMode;
     if (input.singleChannelId !== undefined) row.singleChannelId = input.singleChannelId;
