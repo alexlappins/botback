@@ -501,7 +501,8 @@ export class YouTubeService {
       };
     }
     try {
-      await this.send(guild, s.channelId, await this.message(guild.id, s, ch, v, null, false));
+      const m = await this.message(guild.id, s, ch, v, null, false);
+      await this.send(guild, s.channelId, { ...m, content: `🧪 Test\n${m.content ?? ''}`.trim().slice(0, 2000) });
     } catch (e) {
       throw new BadRequestException(`Discord refused the message: ${(e as Error).message}`);
     }
