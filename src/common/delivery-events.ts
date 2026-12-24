@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { DiscordAPIError } from 'discord.js';
 
 /** What the bot could not post. */
-export const DELIVERY_KINDS = ['levels', 'welcome', 'goodbye', 'twitch', 'youtube', 'kick', 'scheduled'] as const;
+export const DELIVERY_KINDS = ['levels', 'welcome', 'goodbye', 'twitch', 'youtube', 'kick', 'scheduled', 'birthdays'] as const;
 export type DeliveryKind = (typeof DELIVERY_KINDS)[number];
 
 export interface DeliveryFailure {

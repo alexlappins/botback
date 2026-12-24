@@ -95,6 +95,6 @@ import { VoiceTickService } from './voice-tick.service';
     RankCardRendererService,
     RankCardCacheService,
   ],
-  exports: [LevelingService, LevelingPermissionsService, TemplateLevelingDeployService],
+  exports: [AvatarCacheService, LevelingService, LevelingPermissionsService, TemplateLevelingDeployService],
 })
 export class LevelingModule {}

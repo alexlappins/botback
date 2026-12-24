@@ -19,7 +19,7 @@ export class XpEventLog {
   discordId: string;
 
   @Column({ name: 'event_type', type: 'varchar', length: 16 })
-  eventType: 'chat' | 'voice' | 'watch' | 'admin_give' | 'admin_remove' | 'admin_set' | 'admin_reset' | 'goal_gift';
+  eventType: 'chat' | 'voice' | 'watch' | 'admin_give' | 'admin_remove' | 'admin_set' | 'admin_reset' | 'goal_gift' | 'birthday_gift';
 
   @Column({ name: 'xp_amount', type: 'int' })
   xpAmount: number;

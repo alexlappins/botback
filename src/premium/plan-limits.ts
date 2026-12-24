@@ -25,6 +25,8 @@ export interface PlanLimits {
   ticketQuestions: number;
   /** Giveaways running at the same time. */
   giveawaysActive: number;
+  /** Polls running at the same time. */
+  pollsActive: number;
   /** Custom commands (prefix + slash together). */
   customCommands: number;
   /** Custom slash commands (Discord caps a guild at 100). */
@@ -43,6 +45,7 @@ export const FREE_LIMITS: PlanLimits = {
   ticketTopics: 3,
   ticketQuestions: 3,
   giveawaysActive: 2,
+  pollsActive: 2,
   customCommands: 10,
   customSlash: 10,
   autoresponses: 10,
@@ -58,6 +61,7 @@ export const PREMIUM_LIMITS: PlanLimits = {
   ticketTopics: 25,
   ticketQuestions: 5,
   giveawaysActive: 1000, // no practical cap on Premium
+  pollsActive: 1000,
   customCommands: 250,
   customSlash: 100,
   autoresponses: 100,

@@ -27,6 +27,7 @@ export const KIND_PATH: Record<DeliveryKind, string> = {
   youtube: '/youtube',
   kick: '/kick',
   scheduled: '/server-messages',
+  birthdays: '/birthdays',
 };
 
 /**

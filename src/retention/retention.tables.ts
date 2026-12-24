@@ -16,6 +16,10 @@ export const PURGE: Record<string, 'guild_id' | 'server_id'> = {
   giveaway_settings: 'guild_id',
   giveaways: 'guild_id',
   giveaway_templates: 'guild_id',
+  polls: 'guild_id',
+  poll_settings: 'guild_id',
+  birthdays: 'guild_id',
+  birthday_settings: 'guild_id',
   goals: 'guild_id',
   guild_messages: 'guild_id',
   guild_reaction_roles: 'guild_id',
@@ -79,6 +83,7 @@ export const PURGE: Record<string, 'guild_id' | 'server_id'> = {
 
 /** Rows that point at a purged row instead of the server; deleted first. */
 export const CHILDREN = [
+  'DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE guild_id = $1)',
   'DELETE FROM giveaway_entries WHERE giveaway_id::text IN (SELECT id::text FROM giveaways WHERE guild_id = $1)',
   'DELETE FROM ticket_messages WHERE ticket_id::text IN (SELECT id::text FROM tickets WHERE guild_id = $1)',
   'DELETE FROM youtube_bells WHERE post_id::text IN (SELECT id::text FROM youtube_posts WHERE guild_id = $1)',

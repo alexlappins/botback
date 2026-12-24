@@ -1,6 +1,6 @@
 import { type Rgb, cleanName, css, cutPath, fillSpaced, fitText, fmtInt, setFont, wrapText } from '../cards/card-kit';
 import type { RankCardStyle } from '../leveling/rank-card-renderer.service';
-import { drawAvatar, drawBackground, drawPanel, softShadow } from '../leveling/rank-sheet-renderer';
+import { type ImageLoader, drawAvatar, drawBackground, drawPanel, softShadow } from '../leveling/rank-sheet-renderer';
 import { badge, setup } from '../youtube/youtube-cards';
 
 const W = 1024;
@@ -35,7 +35,7 @@ export function percents(votes: number[]): number[] {
 }
 
 /** Poll card, 1024 wide, as tall as its answers need. The winner turns gold when the poll is over. */
-export async function renderPollCard(d: PollCardData, style: RankCardStyle): Promise<Buffer> {
+export async function renderPollCard(d: PollCardData, style: RankCardStyle, loadAvatar?: ImageLoader): Promise<Buffer> {
   const opts = d.options.slice(0, 10);
   const row = opts.length > 6 ? 58 : 70;
   const probe = setup(10, style);
@@ -110,7 +110,7 @@ export async function renderPollCard(d: PollCardData, style: RankCardStyle): Pro
       // Who voted (never in an anonymous poll: then `faces` is empty)
       const faces = (o.faces ?? []).slice(0, 4);
       for (let k = faces.length - 1; k >= 0; k--) {
-        await drawAvatar(c, t, right - 14, mid - 1, 14, faces[k].avatar, faces[k].name, load, col);
+        await drawAvatar(c, t, right - 14, mid - 1, 14, faces[k].avatar, faces[k].name, loadAvatar ?? load, col);
         right -= 25;
       }
       if (faces.length) right -= 12;
