@@ -85,6 +85,14 @@ export class GuildStorageService {
     return Object.keys(this.cache);
   }
 
+  /** Drop everything stored for a server the bot has left. */
+  forget(guildId: string): void {
+    this.ensureLoaded();
+    if (!(guildId in this.cache)) return;
+    delete this.cache[guildId];
+    this.save();
+  }
+
   /** Subscribers notified on every legacy log-channel write (Server Logs 2.0
    *  mirrors these into the preset system so template installs and old API
    *  calls keep working). */

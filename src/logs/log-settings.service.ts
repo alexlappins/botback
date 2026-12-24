@@ -97,6 +97,11 @@ export class LogSettingsService implements OnModuleInit {
     if (migrated) this.logger.log(`Migrated legacy log settings for ${migrated} guild(s)`);
   }
 
+  /** The row was deleted with the rest of the server's data. */
+  forget(guildId: string): void {
+    this.cache.delete(guildId);
+  }
+
   async getOrCreate(guildId: string): Promise<LogSettings> {
     const cached = this.cache.get(guildId);
     if (cached) return cached;
