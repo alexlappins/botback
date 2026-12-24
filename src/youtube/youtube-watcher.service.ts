@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { AttachmentBuilder, type Guild } from 'discord.js';
@@ -275,6 +276,7 @@ export class YouTubeWatcher implements OnModuleInit {
     } catch (e) {
       await this.yt.posts.delete({ id });
       this.retry.add(v.videoId);
+      reportDelivery(guild.id, 'youtube', channelId, e);
       await this.setError(guild.id, s, (e as Error).message);
       return;
     }

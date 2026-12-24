@@ -73,6 +73,8 @@ export const PURGE: Record<string, 'guild_id' | 'server_id'> = {
   youtube_links: 'guild_id',
   youtube_settings: 'guild_id',
   youtube_posts: 'guild_id',
+  delivery_issues: 'guild_id',
+  guild_notices: 'guild_id',
 };
 
 /** Rows that point at a purged row instead of the server; deleted first. */

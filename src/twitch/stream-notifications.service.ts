@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { SecurityBridge } from '../common/security-bridge.service';
 import { TwitchEventDispatcher } from './twitch-event-dispatcher.service';
 import { Inject, Injectable, Logger } from '@nestjs/common';
@@ -375,6 +376,7 @@ export class StreamNotificationsService {
       })
       .catch((e: Error) => {
         // Most common: bot missing Send Messages / Embed Links in this channel.
+        reportDelivery(sub.guildId, 'twitch', sub.discordChannelId, e);
         this.logger.warn(`send for ${sub.guildId}/${sub.discordChannelId}: ${e.message}`);
         if (isPermError(e)) void this.warnOwner(guild, sub, 'perms');
       });

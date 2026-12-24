@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { isGifBuffer } from '../cards/card-animation';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -460,11 +461,13 @@ export class LevelingService {
         await send(canAttach ? { content, files } : { content });
       } catch (e) {
         if (!canAttach) {
+          reportDelivery(guild.id, 'levels', channel.id, e);
           this.logger.warn(`Level-up message failed: ${(e as Error).message}`);
         } else {
-          await send({ content }).catch((e2) =>
-            this.logger.warn(`Level-up message failed: ${(e2 as Error).message}`),
-          );
+          await send({ content }).catch((e2) => {
+            reportDelivery(guild.id, 'levels', channel.id, e2);
+            this.logger.warn(`Level-up message failed: ${(e2 as Error).message}`);
+          });
         }
       }
     }

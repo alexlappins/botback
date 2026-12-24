@@ -1,3 +1,4 @@
+import { Cron } from '@nestjs/schedule';
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -265,6 +266,8 @@ export class StripeService {
         this.logger.log(`Premium activated for guild ${guildId} (sub ${subId})`);
         return;
       }
+      // Two names of the same thing: the webhook in Stripe is subscribed to payment_succeeded.
+      case 'invoice.payment_succeeded':
       case 'invoice.paid': {
         const invoice = event.data.object;
         const subId = this.subscriptionIdFromInvoice(invoice);
@@ -279,7 +282,9 @@ export class StripeService {
         });
         // Ledger row for the admin Sales view. invoice.paid also fires for the
         // very first payment, so recording only here counts each sale once.
-        await this.recordPayment(guildId, invoice, this.periodEndOf(sub));
+        await this.premium.setPaymentFailed(guildId, false);
+        // Stripe may send both events for one invoice: count it once.
+        if (!(await this.recordPayment(guildId, invoice, this.periodEndOf(sub)))) return;
         void this.botEvents.record({
           kind: 'premium_purchase',
           guildId,
@@ -340,6 +345,7 @@ export class StripeService {
         const sub = await this.stripe!.subscriptions.retrieve(subId).catch(() => null);
         const guildId = sub?.metadata?.guildId;
         if (!guildId) return;
+        if (sub && (await this.ownsRow(guildId, sub.id))) await this.premium.setPaymentFailed(guildId, true);
         // Premium is NOT revoked here — Stripe retries, and the period end
         // already bounds access. The dashboard just has to surface it.
         this.logger.warn(`Payment failed for guild ${guildId} (invoice ${invoice.id})`);
@@ -367,10 +373,11 @@ export class StripeService {
     guildId: string,
     invoice: Stripe.Invoice,
     periodEnd: Date | null,
-  ): Promise<void> {
+    paidAt?: Date,
+  ): Promise<boolean> {
     try {
       const existing = await this.paymentRepo.findOne({ where: { externalId: invoice.id } });
-      if (existing) return;
+      if (existing) return false;
       await this.paymentRepo.save(
         this.paymentRepo.create({
           guildId,
@@ -382,12 +389,37 @@ export class StripeService {
           periodEnd,
           // billing_reason tells a first purchase apart from a renewal.
           kind: invoice.billing_reason === 'subscription_create' ? 'checkout' : 'renewal',
+          ...(paidAt ? { createdAt: paidAt } : {}),
         }),
       );
+      return true;
     } catch (e) {
       // Never let bookkeeping break the webhook — premium is already granted.
       this.logger.warn(`premium payment not recorded for ${guildId}: ${(e as Error).message}`);
+      return false;
     }
+  }
+
+  /** Once a day: write down paid invoices a webhook missed (also fills in the ones from before 24.12.2026). */
+  @Cron('25 4 * * *', { name: 'premium.payments' })
+  async syncPayments(): Promise<number> {
+    if (!this.stripe) return 0;
+    let added = 0;
+    for (const row of await this.premium.stripeRows()) {
+      try {
+        const sub = await this.stripe.subscriptions.retrieve(row.externalId);
+        const invoices = await this.stripe.invoices.list({ subscription: row.externalId, status: 'paid', limit: 24 });
+        for (const inv of invoices.data) {
+          const paid = inv.status_transitions?.paid_at ?? inv.created;
+          if (await this.recordPayment(row.guildId, inv, this.periodEndOf(sub), new Date(paid * 1000))) added++;
+        }
+        if (sub.status === 'past_due' !== row.failed) await this.premium.setPaymentFailed(row.guildId, sub.status === 'past_due');
+      } catch (e) {
+        this.logger.warn(`payment sync for ${row.guildId}: ${(e as Error).message}`);
+      }
+    }
+    if (added) this.logger.log(`Payment sync: ${added} invoices added`);
+    return added;
   }
 
   // ── Reconciliation helpers (dev panel stage 3) ────────

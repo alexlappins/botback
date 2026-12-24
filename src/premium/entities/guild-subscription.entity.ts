@@ -27,6 +27,10 @@ export class GuildSubscription {
   @Column({ name: 'current_period_end', type: 'timestamptz', nullable: true })
   currentPeriodEnd: Date | null;
 
+  /** The last renewal charge failed and is being retried; cleared by the next successful one. */
+  @Column({ name: 'payment_failed_at', type: 'timestamptz', nullable: true })
+  paymentFailedAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

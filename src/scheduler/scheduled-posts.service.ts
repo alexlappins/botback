@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -40,9 +41,10 @@ export class ScheduledPostsService {
         order: { nextRunAt: 'ASC' },
       });
       for (const post of due) {
-        await this.executeOne(post).catch((e) =>
-          this.logger.warn(`Scheduled post ${post.id} failed: ${(e as Error).message}`),
-        );
+        await this.executeOne(post).catch((e) => {
+          reportDelivery(post.guildId, 'scheduled', post.channelId, e);
+          this.logger.warn(`Scheduled post ${post.id} failed: ${(e as Error).message}`);
+        });
       }
     } finally {
       this.ticking = false;

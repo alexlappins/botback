@@ -9,6 +9,8 @@ export interface PremiumStatus {
   plan: string;
   /** ISO string of when the current period ends, or null for open-ended/none. */
   until: string | null;
+  /** The renewal charge failed; Premium works until `until` unless the card is updated. */
+  paymentFailed?: boolean;
 }
 
 /**
@@ -61,7 +63,19 @@ export class PremiumService {
       premium,
       plan: premium ? (row?.plan ?? 'premium') : 'free',
       until: row?.currentPeriodEnd ? row.currentPeriodEnd.toISOString() : null,
+      paymentFailed: premium && row?.provider === 'stripe' && !!row.paymentFailedAt,
     };
+  }
+
+  /** Servers whose Premium is (or was last) paid through Stripe. */
+  async stripeRows(): Promise<{ guildId: string; externalId: string; failed: boolean }[]> {
+    const rows = await this.repo.find({ where: { provider: 'stripe' } });
+    return rows.filter((r) => r.externalId?.startsWith('sub_')).map((r) => ({ guildId: r.guildId, externalId: r.externalId!, failed: !!r.paymentFailedAt }));
+  }
+
+  /** A renewal charge failed (true) or went through again (false). */
+  async setPaymentFailed(guildId: string, failed: boolean): Promise<void> {
+    await this.repo.update({ guildId }, { paymentFailedAt: failed ? new Date() : null });
   }
 
   /**

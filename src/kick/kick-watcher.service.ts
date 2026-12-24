@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { Guild } from 'discord.js';
@@ -259,6 +260,7 @@ export class KickWatcher implements OnModuleInit {
       if (s.lastError) await this.setError(guild.id, null);
     } catch (e) {
       // Tried again a minute later, for as long as the stream is on.
+      reportDelivery(guild.id, 'kick', channelId, e);
       await this.kick.posts.delete({ id });
       if (s.lastError !== (e as Error).message.slice(0, 200)) await this.setError(guild.id, (e as Error).message);
       return;

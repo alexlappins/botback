@@ -16,6 +16,8 @@ import { CHILDREN, PURGE } from './retention.tables';
 const DAY = 86_400_000;
 /** The policy promises 30 days; two spare days cover a missed night. */
 export const KEEP_DAYS = 28;
+/** History of XP events; longer than the 90-day goals and giveaway checks need. */
+export const XP_LOG_DAYS = 100;
 /** At most this many servers a night: a mistake can't wipe everything at once. */
 export const MAX_PER_NIGHT = 10;
 /** Reading xp_events_log for ids is slow, and user_xp has the same servers. */
@@ -56,6 +58,36 @@ export class GuildRetentionService {
     } catch (e) {
       this.logger.error(`Guild retention failed: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * The XP log is only history: totals live in user_xp. Goals and giveaways read
+   * at most 90 days back, except a goal still running since earlier, so rows
+   * of such servers stay from the day the goal began.
+   */
+  @Cron('10 6 * * *', { name: 'retention.xp-log' })
+  async trimXpLog(): Promise<number> {
+    let total = 0;
+    try {
+      for (let i = 0; i < 100; i++) {
+        const r = (await this.db.query(
+          `DELETE FROM xp_events_log WHERE id IN (
+             SELECT e.id FROM xp_events_log e
+              WHERE e.created_at < now() - make_interval(days => $1)
+                AND e.event_type IN ('chat', 'voice', 'watch')
+                AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.guild_id = e.server_id AND g.status = 'active' AND g.created_at <= e.created_at)
+              LIMIT 5000)`,
+          [XP_LOG_DAYS],
+        )) as [unknown[], number];
+        total += r[1] ?? 0;
+        if ((r[1] ?? 0) < 5000) break;
+        await new Promise((ok) => setTimeout(ok, 200));
+      }
+      if (total) this.logger.log(`XP log: deleted ${total} rows older than ${XP_LOG_DAYS} days`);
+    } catch (e) {
+      this.logger.error(`XP log cleanup failed: ${(e as Error).message}`);
+    }
+    return total;
   }
 
   private async mark(guildId: string): Promise<void> {

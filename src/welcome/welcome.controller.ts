@@ -76,24 +76,29 @@ export class WelcomeController {
     // we only refuse NEW premium-shaped saves from free guilds:
     //   * >1 new-member variant (free = single variant)
     //   * any returning-member variants / enabling the returning pool
+    // What was made while Premium was on can be saved again as it is (the bot
+    // just doesn't use it on Free) — otherwise the owner could not change even
+    // the text of the first variant after Premium ended.
     if (!(await this.premium.isPremium(guildId))) {
+      const stored = await this.welcome.getWelcome(guildId);
+      const had = (role: string) => (stored.templates ?? []).filter((t) => (t.role === 'returning_member') === (role === 'returning_member')).length;
       if (body.variants !== undefined) {
         const newMember = body.variants.filter((v) => v.role !== 'returning_member');
         const returning = body.variants.filter((v) => v.role === 'returning_member');
-        if (newMember.length > 1) {
+        if (newMember.length > Math.max(1, had('new_member'))) {
           throw new BadRequestException({
             message: 'Multiple welcome variants are a Premium feature.',
             reason: 'premium_required',
           });
         }
-        if (returning.length > 0) {
+        if (returning.length > had('returning_member')) {
           throw new BadRequestException({
             message: 'Returning-member messages are a Premium feature.',
             reason: 'premium_required',
           });
         }
       }
-      if (body.returningMemberEnabled === true) {
+      if (body.returningMemberEnabled === true && !stored.returningMemberEnabled) {
         throw new BadRequestException({
           message: 'Returning-member messages are a Premium feature.',
           reason: 'premium_required',

@@ -1,3 +1,4 @@
+import { reportDelivery } from '../common/delivery-events';
 import { SecurityBridge } from '../common/security-bridge.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { Context, On } from 'necord';
@@ -123,11 +124,12 @@ export class WelcomeListeners {
             components: components as never,
             files,
           })
-          .catch((e) =>
+          .catch((e) => {
+            reportDelivery(member.guild.id, 'welcome', channel.id, e);
             this.logger.warn(
               `Welcome message in #${(channel as TextChannel).name} failed: ${(e as Error).message}`,
-            ),
-          );
+            );
+          });
       }
     } catch (e) {
       this.logger.error(`guildMemberAdd handler crashed`, e as Error);
@@ -183,11 +185,12 @@ export class WelcomeListeners {
           content: messageContent || undefined,
           files,
         })
-        .catch((e) =>
+        .catch((e) => {
+          reportDelivery(member.guild.id, 'goodbye', channel.id, e);
           this.logger.warn(
             `Goodbye message in #${(channel as TextChannel).name} failed: ${(e as Error).message}`,
-          ),
-        );
+          );
+        });
     } catch (e) {
       this.logger.error(`guildMemberRemove handler crashed`, e as Error);
     }

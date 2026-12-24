@@ -15,6 +15,9 @@ import {
 
 const ACTIVE_WINDOW_DAYS = 7;
 
+/** The yearly plan ($49) is one charge for 12 months; monthly prices are far below $20. */
+const perMonth = (cents: number) => (cents >= 2000 ? Math.round(cents / 12) : cents);
+
 /**
  * Precomputes the dashboard's numbers into `bot_metric_daily` (ТЗ §метрики:
  * "не считать тяжёлые агрегаты на лету"). Runs hourly, overwriting today's
@@ -132,13 +135,13 @@ export class MetricsRollupService {
     );
     const monthly = paid
       .filter((p) => activeGuildIds.has(p.guildId))
-      .reduce((acc, p) => acc + p.amount, 0);
+      .reduce((acc, p) => acc + perMonth(p.amount), 0);
 
     // Guilds paying but with no invoice recorded yet — price them at the median
     // so MRR doesn't dip on the day someone subscribes.
     const priced = paid.filter((p) => activeGuildIds.has(p.guildId)).length;
     const missing = Math.max(0, Math.min(premiumActive, activeGuildIds.size) - priced);
-    const median = paid[Math.floor(paid.length / 2)]?.amount ?? 0;
+    const median = perMonth(paid[Math.floor(paid.length / 2)]?.amount ?? 0);
     return monthly + missing * median;
   }
 
