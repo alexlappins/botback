@@ -215,6 +215,7 @@ export class StoreService {
               .map((r) => ({ name: r.name, color: r.color })),
           }
         : null,
+      showcase: inside ? buildShowcase(inside) : null,
       related: await this.listRelated(st),
     };
   }
@@ -639,4 +640,84 @@ function slugify(input: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 120);
+}
+
+/**
+ * A light "preview kit" for the install page: a few real posts with their
+ * banner images, some emojis and the bot features the template switches on.
+ * Read-only, built from the template rows; nothing here is secret.
+ */
+function buildShowcase(t: ServerTemplate) {
+  const catPos = new Map((t.categories ?? []).map((c) => [c.name, c.position]));
+  const chPos = new Map(
+    (t.channels ?? []).map((c) => [
+      c.name,
+      (catPos.get(c.categoryName ?? '') ?? -1) * 1000 + c.position,
+    ]),
+  );
+  const str = (v: unknown, max: number) =>
+    typeof v === 'string' ? v.slice(0, max) : '';
+  const http = (v: unknown) =>
+    typeof v === 'string' && /^https:\/\//.test(v) ? v : null;
+  const posts = (t.messages ?? [])
+    .slice()
+    .sort(
+      (a, b) =>
+        (chPos.get(a.channelName) ?? 1e9) - (chPos.get(b.channelName) ?? 1e9) ||
+        a.messageOrder - b.messageOrder,
+    )
+    .map((m) => {
+      const embeds = (m.embedJson as { embeds?: unknown[] } | null)?.embeds;
+      const e = (Array.isArray(embeds) ? embeds[0] : null) as Record<
+        string,
+        unknown
+      > | null;
+      const image = http((e?.image as { url?: unknown } | undefined)?.url);
+      if (!e || !image) return null;
+      const rows = Array.isArray(m.componentsJson)
+        ? (m.componentsJson as { components?: unknown[] }[])
+        : [];
+      const buttons = rows
+        .flatMap((r) => (Array.isArray(r?.components) ? r.components : []))
+        .map((c) => str((c as { label?: unknown })?.label, 40))
+        .filter(Boolean)
+        .slice(0, 6);
+      return {
+        channel: m.channelName,
+        title: str(e.title, 120),
+        text: str(e.description, 260),
+        color: typeof e.color === 'number' ? e.color : 0,
+        image,
+        buttons,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+  // One post per channel first, so the page walks through several channels.
+  const seen = new Set<string>();
+  const firsts = posts.filter((p) =>
+    seen.has(p.channel) ? false : (seen.add(p.channel), true),
+  );
+  const mods = t.modules ?? {};
+  return {
+    icon: http(t.iconUrl),
+    posts: firsts.slice(0, 4),
+    emojis: (t.emojis ?? [])
+      .map((e) => ({ name: e.name, url: http(e.imageUrl) }))
+      .filter((e): e is { name: string; url: string } => !!e.url)
+      .slice(0, 14),
+    welcomeImage: http(
+      (t.welcomeVariants ?? [])
+        .map((v) => v.backgroundImageUrl || v.attachmentUrl)
+        .find(Boolean),
+    ),
+    features: [
+      t.welcomeEnabled ? 'welcome' : null,
+      t.levelingEnabled ? 'leveling' : null,
+      mods.tickets?.enabled ? 'tickets' : null,
+      mods.giveaways?.enabled ? 'giveaways' : null,
+      mods.moderation?.enabled ? 'moderation' : null,
+      mods.customCommands?.enabled ? 'commands' : null,
+      mods.goal?.enabled ? 'goal' : null,
+    ].filter((x): x is string => !!x),
+  };
 }
