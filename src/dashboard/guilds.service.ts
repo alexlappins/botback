@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client, EmbedBuilder } from 'discord.js';
 import { GuildStorageService } from '../common/storage/guild-storage.service';
@@ -124,6 +124,10 @@ export class GuildsService {
     if (!res.ok) {
       const body = await res.text();
       console.error(`Discord API /users/@me/guilds: ${res.status}`, body);
+      // The Discord login behind this session is no longer valid (expired or revoked, and it
+      // could not be refreshed). Answer 401 so the site sends the person to sign in again,
+      // instead of a bare "Internal server error".
+      if (res.status === 401) throw new UnauthorizedException('Discord session expired. Please sign in again.');
       throw new Error(`Failed to fetch guilds: ${res.status} ${body.slice(0, 200)}`);
     }
 
